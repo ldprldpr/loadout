@@ -26,8 +26,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { os: windows-2025, lock: requirements/lock.txt, out: dist/Loadout }
-          - { os: macos-15,     lock: requirements/lock.txt,   out: dist/Loadout.app }
+          - { os: windows-2025, lock: requirements/lock.txt, out: dist/Loadout-windows.zip }
+          - { os: macos-15,     lock: requirements/lock.txt, out: dist/Loadout-macos.zip }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
@@ -37,7 +37,18 @@ jobs:
       - run: python -m pip install --require-hashes --no-deps -r ${{ matrix.lock }}
       - run: pyinstaller --noconfirm --clean packaging/loadout.spec
       - if: runner.os == 'macOS'
-        run: codesign --force --deep --sign - dist/Loadout.app
+        name: Ad-hoc sign and zip (ditto keeps permissions and framework symlinks)
+        run: |
+          codesign --force --deep --sign - dist/Loadout.app
+          codesign --verify --deep --strict dist/Loadout.app
+          ditto -c -k --keepParent dist/Loadout.app dist/Loadout-macos.zip
+      - if: runner.os == 'Windows'
+        name: Smoke-test and zip
+        shell: pwsh
+        run: |
+          if (!(Test-Path dist/Loadout/Loadout.exe)) { throw "Loadout.exe missing" }
+          if (!(Test-Path dist/Loadout/_internal/loadout/web/app.js)) { throw "web files missing" }
+          Compress-Archive -Path dist/Loadout -DestinationPath dist/Loadout-windows.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Loadout-${{ runner.os }}
