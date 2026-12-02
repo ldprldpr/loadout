@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0e0f11">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Loadout">
+<title>Loadout</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="app" id="app">
+  <div class="hd sh">
+    <div style="display:flex;align-items:baseline;gap:8px"><span class="time" id="tm">--:--</span><span class="mu" id="dt"></span></div>
+    <div style="display:flex;align-items:center;gap:6px;flex:none" id="wx"><span style="color:#85B7EB;font-size:18px;display:flex" id="wIco"></span><span class="v" id="wT">--°</span><span class="mu" id="wL"></span></div>
+  </div>
+  <div class="hd mh">
+    <div class="lead"><span class="mini" id="mini"></span><span class="cdot" id="cdot" title="PC status"></span><div class="tabs" id="tabs" role="tablist"></div></div>
+    <div class="btns">
+      <button class="hb sq" id="cz" aria-label="Customize"></button>
+      <button class="hb" id="eb"><span id="ebIco" style="display:flex"></span><span id="ebTxt">Edit</span></button>
+    </div>
+  </div>
+  <div class="col" id="col">
+    <div class="cd" id="w-net"><span class="ico" id="netIco"></span>
+      <div>
+        <div class="ln" id="netL1"><span class="v mu" id="ssid">Network</span><span class="mu" id="sig"></span></div>
+        <div class="ln" id="netL2"><span class="mu"><span class="v" id="pip">–</span> <span id="pcc"></span></span><span class="bdg" id="vb"></span></div>
+      </div></div>
+    <div class="cd" id="w-temp"><span class="ico" style="color:#EF9F27" data-i="temp"></span>
+      <div>
+        <div class="tg"><span class="mu">CPU <span class="v" id="ct">–</span></span><span class="mu">GPU <span class="v" id="gt">–</span></span><span class="mu">RAM <span class="v" id="rm">–</span></span></div>
+        <div class="bar" style="margin-top:5px"><div id="cb" style="width:0%"></div></div>
+      </div></div>
+    <div class="cd" id="w-wc"><span class="ico" style="color:#85B7EB" data-i="clock"></span><div class="wcg" id="wcg"></div></div>
+    <div class="cd np" id="w-np">
+      <div class="art" id="art"></div>
+      <div><div class="v mu" id="ti">Nothing playing</div><div class="mu" id="ar"></div></div>
+      <span class="mu" id="cu" style="justify-self:center">0:00</span>
+      <div style="display:flex;align-items:center;gap:7px"><div class="bar" style="flex:1"><div id="pbar" style="width:0%;background:var(--ac)"></div></div><span class="mu" id="du">0:00</span></div>
+      <div class="ctl">
+        <button class="dim" id="sw" aria-label="Switch source"></button>
+        <button id="pv" aria-label="Previous"></button>
+        <button class="pp" id="pl" aria-label="Play or pause"></button>
+        <button id="nx" aria-label="Next"></button>
+        <button class="dim" id="vo" aria-label="Mute"></button>
+      </div>
+    </div>
+  </div>
+  <div class="pages" id="pages"></div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="ovl" id="ovl"><div class="spin"></div><div class="v" id="ovlT">Connecting to your PC…</div><div class="mu" id="ovlS" style="white-space:normal"></div></div>
+
+<div class="sheet" id="pick"><div class="pb">
+  <div class="ph"><span class="v" id="pickT">Slot</span><button class="done" id="pickDone">Done</button></div>
+  <div id="pickSteps"></div>
+  <div class="sec">Key color</div>
+  <div class="sw" id="kcol"></div>
+  <div id="pickLib"></div>
+</div></div>
+
+<div class="sheet" id="cust"><div class="pb">
+  <div class="ph"><span class="v">Customize</span><button class="done" id="custDone">Done</button></div>
+  <div class="two">
+    <div>
+      <div class="sec">Pages · swipe the keys left or right to switch</div><div class="rows" id="pgl"></div>
+      <div class="sec">Theme</div><div class="th" id="thm"></div>
+      <div class="sec">Accent</div><div class="sw" id="acc"></div>
+      <div class="sec">Key style</div><div class="seg" id="kst"></div>
+      <div class="sec">Key corners</div><input type="range" id="krad" min="4" max="28" step="1" aria-label="Key corner radius">
+    </div>
+    <div>
+      <div class="sec">Grid</div><div class="seg" id="grd"></div>
+      <div class="sec">Status panel</div><div class="seg" id="sdp"></div>
+      <div class="sec">Widgets</div><div class="wg" id="wdg"></div>
+      <div class="sec">World clock · compared with your time</div><div class="tzs" id="tzs"></div>
+      <div class="sec">Paired devices · revoke others from the PC window</div><div class="rows" id="devs"></div>
+    </div>
+  </div>
+</div></div>
+
+<div class="pair" id="pair">
+  <div>
+    <span id="pairIco" style="display:block;width:clamp(40px,14vh,60px);height:clamp(40px,14vh,60px)"></span>
+    <h1>Pair this phone</h1>
+    <p>Open Loadout on your PC and enter the 6-digit code shown in its window. You'll then approve this phone on the PC.</p>
+    <span class="demo"><span id="infoIco" style="display:flex;color:var(--ac)"></span><a href="/ca.crt" id="caLink">Install the Loadout certificate</a></span>
+    <div class="fp" id="fp"></div>
+  </div>
+  <div>
+    <div class="cells" id="cells"></div>
+    <div class="pmsg" id="pmsg">The code changes every 60 seconds</div>
+    <div class="kp" id="kp"></div>
+  </div>
+</div>
+
+<div class="rot"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18.5h2"/></svg><div style="font-size:18px;font-weight:600">Turn your phone sideways</div><div class="mu" style="white-space:normal">Loadout is laid out for landscape.</div></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

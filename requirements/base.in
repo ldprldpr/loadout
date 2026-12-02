@@ -1,0 +1,15 @@
+aiohttp>=3.14.5
+cryptography>=46
+psutil>=7
+pynput>=1.8
+Pillow>=13
+qrcode>=8
+PySide6-Essentials>=6.9
+pycaw>=20240316 ; sys_platform == "win32"
+comtypes>=1.4 ; sys_platform == "win32"
+winrt-runtime>=3.2 ; sys_platform == "win32"
+winrt-Windows.Media.Control>=3.2 ; sys_platform == "win32"
+winrt-Windows.Foundation>=3.2 ; sys_platform == "win32"
+winrt-Windows.Foundation.Collections>=3.2 ; sys_platform == "win32"
+pyobjc-framework-CoreWLAN>=11 ; sys_platform == "darwin"
+pyobjc-framework-CoreLocation>=11 ; sys_platform == "darwin"

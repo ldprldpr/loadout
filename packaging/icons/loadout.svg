@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Loadout</title>
+  <rect width="128" height="128" rx="28" fill="#141210"/>
+  <rect x="4" y="4" width="120" height="120" rx="25" fill="none" stroke="#2e2a24" stroke-width="2"/>
+  <rect x="26" y="26" width="34" height="34" rx="8" fill="#3a352d"/>
+  <rect x="68" y="26" width="34" height="34" rx="8" fill="#3a352d"/>
+  <rect x="26" y="68" width="34" height="34" rx="8" fill="#3a352d"/>
+  <rect x="68" y="68" width="34" height="34" rx="8" fill="#EF9F27"/>
+  <path d="M62 74v-10h10M108 74v-10h-10M62 96v10h10M108 96v10h-10" fill="none" stroke="#FAC775" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="85" cy="85" r="5" fill="#412402"/>
+</svg>

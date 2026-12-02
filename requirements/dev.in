@@ -1,0 +1,4 @@
+-r base.in
+pytest>=8.4
+bandit>=1.8
+pip-audit>=2.9
