@@ -191,7 +191,7 @@ $('ct').textContent=sys.cpu_t!=null?sys.cpu_t+'°':'–';$('gt').textContent=sys
 $('cb').style.width=Math.max(0,Math.min(100,+sys.cpu||0))+'%';
 $('ssid').textContent=net.ssid||'Network';$('sig').textContent=[net.signal,net.lat!=null?net.lat+' ms':null].filter(Boolean).join(' · ');
 $('pip').textContent=net.ip||'–';$('pcc').textContent=[net.cc,net.org].filter(Boolean).join(' · ');
-const vb=$('vb');vb.className='bdg '+(net.leak?'leak':net.vpn?'good':'bad');vb.innerHTML='<b></b>'+(net.leak?'Leak?':net.vpn?'VPN up':'No VPN');
+const vb=$('vb');vb.className='bdg '+(net.leak?'leak':net.vpn?'good':'bad');vb.innerHTML='<b></b>'+(net.leak?'Leak?':net.vpn?'VPN up':'No VPN');vb.title=net.vpn_if?'Tunnel: '+String(net.vpn_if):'';
 $('netIco').innerHTML=ic(net.vpn?'shield':'wifi');$('netIco').style.color=net.leak?'#E24B4A':net.vpn?'#5DCAA5':'var(--ac)';
 if(w){$('wIco').innerHTML=ic(w.icon);$('wT').textContent=w.t+'°';$('wL').textContent=w.label||''}
 $('cdot').className='cdot'+(ST.paused?' paused':'');

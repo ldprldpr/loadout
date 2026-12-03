@@ -83,7 +83,7 @@ Any key can take `"confirm": true`, which pops an Allow/Deny prompt on the PC (i
 
 ```jsonc
 "vpn": {
-  "interfaces": ["wg0", "WireGuard"],              // tunnel interface name(s) for the Up/Down state
+  "interfaces": [],                                // optional: leave empty to auto-detect any active VPN tunnel
   "expected_egress_cidrs": ["185.65.134.0/24"],    // your VPN exit range: "VPN up" only if the public IP is inside it
   "up":   ["C:\\Windows\\System32\\schtasks.exe", "/run", "/tn", "Loadout-WG-Up"],
   "down": ["C:\\Windows\\System32\\schtasks.exe", "/run", "/tn", "Loadout-WG-Down"]

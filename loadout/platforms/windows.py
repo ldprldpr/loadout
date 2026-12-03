@@ -78,6 +78,31 @@ class WindowsPlatform(Platform):
         else:
             spawn([path, *a.get("args", [])], cwd=os.path.dirname(path))
 
+    _vpn_cache: tuple[float, bool, str | None] = (0.0, False, None)
+
+    def vpn_auto(self) -> tuple[bool, str | None]:
+        import time
+        from .base import VPN_IGNORE, VPN_WORDS
+        t, up, name = self._vpn_cache
+        if time.monotonic() - t < 20:
+            return up, name
+        up, name = super().vpn_auto()
+        if not up:
+            try:
+                cp = run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command",
+                          "Get-NetAdapter | Where-Object Status -eq 'Up' | "
+                          "Select-Object Name,InterfaceDescription | ConvertTo-Json -Compress"], timeout=10)
+                rows = json.loads(cp.stdout or "[]")
+                for r in rows if isinstance(rows, list) else [rows]:
+                    desc = f"{r.get('Name', '')} {r.get('InterfaceDescription', '')}".lower()
+                    if any(w in desc for w in VPN_WORDS) and not any(x in desc for x in VPN_IGNORE):
+                        up, name = True, str(r.get("Name", "VPN"))[:32]
+                        break
+            except (OSError, ValueError, json.JSONDecodeError, AttributeError):
+                pass
+        self._vpn_cache = (time.monotonic(), up, name)
+        return up, name
+
     def lock(self) -> None:
         if not ctypes.windll.user32.LockWorkStation():  # type: ignore[attr-defined]
             raise OSError("LockWorkStation failed")

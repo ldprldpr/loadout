@@ -35,7 +35,7 @@ class Telemetry:
         self.store, self.plat, self.state, self.changed = store, plat, state, changed
         self.sys: dict[str, Any] = {}
         self.net: dict[str, Any] = {"ssid": None, "signal": None, "lat": None, "ip": None, "cc": None,
-                                    "org": None, "vpn": False, "leak": False}
+                                    "org": None, "vpn": False, "leak": False, "vpn_if": None}
         self.weather: dict[str, Any] | None = None
         self.np: dict[str, Any] | None = None
         self._ip_due = 0.0
@@ -120,7 +120,12 @@ class Telemetry:
                 gw = await asyncio.to_thread(self.plat.gateway)
                 lat = await asyncio.to_thread(self.plat.ping_ms, gw) if gw else None
                 cfg = self.store.snapshot()
-                up_iface = await asyncio.to_thread(self.plat.iface_up, cfg["vpn"]["interfaces"])
+                if cfg["vpn"]["interfaces"]:
+                    up_iface = await asyncio.to_thread(self.plat.iface_up, cfg["vpn"]["interfaces"])
+                    vpn_if = next(iter(cfg["vpn"]["interfaces"])) if up_iface else None
+                else:  # no names configured: detect any active VPN tunnel automatically
+                    up_iface, vpn_if = await asyncio.to_thread(self.plat.vpn_auto)
+                self.net["vpn_if"] = vpn_if
                 self.net.update({"ssid": w.get("ssid"), "signal": w.get("signal"),
                                  "lat": round(lat) if lat is not None else None})
                 self._eval_vpn(cfg, up_iface)

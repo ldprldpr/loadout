@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import getpass
 import os
+import socket
 import re
 # security: argv-only usage, audited in run()
 import subprocess  # nosec B404
@@ -52,6 +53,11 @@ def spawn(argv: list[str], cwd: str | None = None) -> None:
 def expand(path: str) -> str:
     return os.path.expandvars(os.path.expanduser(path))
 
+
+VPN_PREFIXES = ("utun", "tun", "tap", "wg", "ppp", "ipsec", "nordlynx", "proton")
+VPN_WORDS = ("vpn", "wireguard", "openvpn", "wintun", "tap-windows", "viscosity", "fortinet", "forticlient",
+             "globalprotect", "pangp", "anyconnect", "cisco")
+VPN_IGNORE = ("tailscale",)  # mesh networking; doesn't carry internet traffic by default
 
 _PING_RE = re.compile(r"[=<]\s*(\d+(?:[.,]\d+)?)\s*ms", re.I)
 
@@ -171,6 +177,24 @@ class Platform:
         stats = psutil.net_if_stats()
         wanted = [n.lower() for n in names]
         return any(st.isup and any(w == ifn.lower() or w in ifn.lower() for w in wanted) for ifn, st in stats.items())
+
+    def vpn_auto(self) -> tuple[bool, str | None]:
+        """VPN = a tunnel-type interface that is up AND has an IPv4 address.
+        (macOS keeps idle utun0-3 for iCloud etc. with IPv6 link-local only, so they don't count.)"""
+        try:
+            stats, addrs = psutil.net_if_stats(), psutil.net_if_addrs()
+        except Exception:  # noqa: BLE001
+            return False, None
+        for name, st in sorted(stats.items()):
+            low = name.lower()
+            if not st.isup or any(x in low for x in VPN_IGNORE):
+                continue
+            if not (low.startswith(VPN_PREFIXES) or any(w in low for w in VPN_WORDS)):
+                continue
+            for a in addrs.get(name, []):
+                if a.family == socket.AF_INET and not a.address.startswith(("127.", "169.254.")):
+                    return True, name
+        return False, None
 
     # ---- telemetry ------------------------------------------------------------
     def cpu_ram(self) -> tuple[float, float]:
