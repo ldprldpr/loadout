@@ -36,7 +36,8 @@ jobs:
         with: { python-version: "3.12" }
       - run: python -m pip install --require-hashes --no-deps -r ${{ matrix.lock }}
       - name: Stamp build number
-        run: python -c "import os,datetime; open('loadout/_build.py','w').write('BUILD = %r\nDATE = %r\n' % (os.environ['GITHUB_SHA'][:7], datetime.date.today().isoformat()))"
+        env: { RUN_NUMBER: "${{ github.run_number }}" }
+        run: python -c "import os,datetime; open('loadout/_build.py','w').write('BUILD = %r\nDATE = %r\nVERSION = %r\n' % (os.environ['GITHUB_SHA'][:7], datetime.date.today().isoformat(), '1.' + os.environ['RUN_NUMBER']))"
       - run: pyinstaller --noconfirm --clean packaging/loadout.spec
       - if: runner.os == 'macOS'
         name: Ad-hoc sign and zip (ditto keeps permissions and framework symlinks)
@@ -56,3 +57,30 @@ jobs:
           name: Loadout-${{ runner.os }}
           path: ${{ matrix.out }}
           retention-days: 14
+
+  release:
+    # Every green build of main becomes a GitHub Release (v1.<run number>) that the app's update notifier sees.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write        # create the release: this job only, no checkout, no repo code executed
+      id-token: write        # Sigstore signing for the build-provenance attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: dist, merge-multiple: true }
+      - name: Checksums
+        run: cd dist && sha256sum Loadout-*.zip > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: { subject-path: "dist/Loadout-*.zip" }
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.${{ github.run_number }}
+        run: |
+          printf '%s\n' "Build ${GITHUB_SHA::7}." "" \
+            "Verify: compare with SHA256SUMS, or run" \
+            "gh attestation verify Loadout-macos.zip -R ${GITHUB_REPOSITORY}" > notes.md
+          gh release create "$TAG" dist/Loadout-*.zip dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Loadout $TAG" --notes-file notes.md --latest

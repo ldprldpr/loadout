@@ -43,7 +43,8 @@
     <div class="cd" id="w-temp"><span class="ico" style="color:#EF9F27" data-i="temp"></span>
       <div>
         <div class="tg"><span class="mu">CPU <span class="v" id="ct">–</span></span><span class="mu">GPU <span class="v" id="gt">–</span></span><span class="mu">RAM <span class="v" id="rm">–</span></span></div>
-        <div class="bar" style="margin-top:5px"><div id="cb" style="width:0%"></div></div>
+        <div class="bar" style="margin:4px 0"><div id="cb" style="width:0%"></div></div>
+        <div class="tg" id="tg2"><span class="mu">Disk <span class="v" id="dk">–</span></span><span class="mu">Free <span class="v" id="df">–</span></span><span class="mu" id="btW">Batt <span class="v" id="bt">–</span></span></div>
       </div></div>
     <div class="cd" id="w-wc"><span class="ico" style="color:#85B7EB" data-i="clock"></span><div class="wcg" id="wcg"></div></div>
     <div class="cd np" id="w-np">
@@ -63,6 +64,14 @@
   <div class="pages" id="pages"></div>
 </div>
 
+<div class="dimov" id="dimOv" aria-hidden="true"><div class="dbox" id="dBox">
+  <div class="dclk" id="dClk">--:--</div>
+  <div class="mu" id="dDt"></div>
+  <div class="dpo" id="dPo"></div>
+  <div class="mu" id="dNp"></div>
+  <div class="mu dhint">Tap to wake</div>
+</div></div>
+
 <div class="pdone" id="pDone" role="dialog" aria-live="assertive"><div class="box">
   <div class="mu" id="pdSub" style="font-size:13px"></div>
   <h2 id="pdTitle"></h2>
@@ -77,6 +86,12 @@
   <div class="sec">Key color</div>
   <div class="sw" id="kcol"></div>
   <div id="pickLib"></div>
+</div></div>
+
+<div class="sheet" id="evs"><div class="pb evb">
+  <div class="ph"><span class="v" id="evT">Capture evidence</span><span style="display:flex;gap:6px"><button class="done ghost2" id="evNo">Cancel</button><button class="done" id="evGo">Capture</button></span></div>
+  <textarea id="evNote" maxlength="2000" rows="3" placeholder="Note (optional) · finding, target, request, step…" aria-label="Evidence note"></textarea>
+  <div class="mu" id="evInfo" style="white-space:normal">Saves a full-screen screenshot and a .md file (time, host, public IP, VPN, your note, SHA-256) on the PC.</div>
 </div></div>
 
 <div class="sheet" id="cust"><div class="pb">
@@ -97,6 +112,9 @@
       <div class="sec">Pomodoro · minutes</div>
       <div class="tzs" id="pset"></div>
       <div class="wg" style="margin-top:6px"><button class="tgl" id="pAuto">Auto-start next<b></b></button></div>
+      <div class="sec">Screen</div>
+      <div class="wg"><button class="tgl" id="sAwake">Keep screen awake<b></b></button><button class="tgl" id="sNight">Night dim (10pm–6am)<b></b></button></div>
+      <div class="sec">Dim when idle</div><div class="seg" id="sDim"></div>
       <div class="sec">Paired devices · revoke others from the PC window</div><div class="rows" id="devs"></div>
       <div class="sec" id="buildInfo"></div>
     </div>

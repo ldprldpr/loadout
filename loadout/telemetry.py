@@ -2,19 +2,46 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import ipaddress
 import json
 import os
+import sys
 import time
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import aiohttp
+import psutil
 
 from .actions import LiveState
 from .config import ConfigStore
 from .platforms.base import Platform, run
 
 MAX_BODY = 64 * 1024
+MAX_ART = 2 * 1024 * 1024
+ART_HOSTS = {"i.scdn.co"}  # Spotify's artwork CDN: the only remote artwork host ever fetched
+
+
+def sniff_image(b: bytes) -> str | None:
+    """Content type from magic bytes; anything else is refused (never served as HTML/SVG)."""
+    if b.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if b.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if len(b) > 12 and b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "image/webp"
+    if b[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return None
+
+
+def disk_root() -> str:
+    if sys.platform == "win32":
+        return os.environ.get("SystemDrive", "C:") + "\\"
+    if sys.platform == "darwin" and os.path.isdir("/System/Volumes/Data"):
+        return "/System/Volumes/Data"  # the APFS data volume holds the user's files
+    return "/"
 WMO = {0: "sun", 1: "sun", 2: "cloud", 3: "cloud", 45: "fog", 48: "fog"}
 
 
@@ -38,6 +65,9 @@ class Telemetry:
                                     "org": None, "vpn": False, "leak": False, "vpn_if": None}
         self.weather: dict[str, Any] | None = None
         self.np: dict[str, Any] | None = None
+        self.art: dict[str, tuple[bytes, str]] = {}  # sha256[:16] -> (bytes, content-type); last few only
+        self._art_key: tuple[str, str] | None = None
+        self._art_id: str | None = None
         self._ip_due = 0.0
         self._vpn_prev: bool | None = None
         self._tasks: list[asyncio.Task[None]] = []
@@ -92,6 +122,10 @@ class Telemetry:
             try:
                 cpu_t, gpu_t = await asyncio.to_thread(self.plat.temps, cfg)
                 self.sys.update({"cpu_t": _r(cpu_t), "gpu_t": _r(gpu_t)})
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self.sys.update(await asyncio.to_thread(disk_battery))
             except Exception:  # noqa: BLE001
                 pass
             # toggle truth from the OS (so keys show real state even if changed outside Loadout)
@@ -188,11 +222,70 @@ class Telemetry:
     async def _media(self) -> None:
         while True:
             try:
-                np = await asyncio.wait_for(self.plat.now_playing(), timeout=5)
-                self.np = _clean_np(np)
+                np = await asyncio.wait_for(self.plat.now_playing(), timeout=8)
+                clean = _clean_np(np)
+                if clean and np:
+                    clean["art"] = await self._artwork(np, clean)
+                self.np = clean
             except Exception:  # noqa: BLE001
                 self.np = None
             await asyncio.sleep(1.5)
+
+    def store_art(self, data: Any) -> str | None:
+        if not isinstance(data, (bytes, bytearray)) or not 0 < len(data) <= MAX_ART:
+            return None
+        ctype = sniff_image(bytes(data))
+        if not ctype:
+            return None
+        h = hashlib.sha256(data).hexdigest()[:16]
+        self.art[h] = (bytes(data), ctype)
+        while len(self.art) > 4:
+            self.art.pop(next(iter(self.art)))
+        return h
+
+    async def _artwork(self, raw: dict[str, Any], clean: dict[str, Any]) -> str | None:
+        """Artwork is looked up once per track; the phone fetches it from /art/<id> (paired devices only)."""
+        key = (clean["title"], clean["artist"])
+        if key == self._art_key:
+            return self._art_id
+        art_id = self.store_art(raw.get("art"))
+        if art_id is None and raw.get("art") is None and raw.get("art_url") and self._http:
+            art_id = await self._fetch_art(str(raw["art_url"]))
+        if art_id is None and raw.get("art_pending"):
+            return None  # platform will deliver artwork on a later poll; don't cache the miss
+        self._art_key, self._art_id = key, art_id
+        return art_id
+
+    async def _fetch_art(self, url: str) -> str | None:
+        u = urlsplit(url)
+        if u.scheme != "https" or u.hostname not in ART_HOSTS or u.port not in (None, 443) or self._http is None:
+            return None
+        try:
+            async with self._http.get(url, allow_redirects=False) as r:
+                if r.status != 200:
+                    return None
+                return self.store_art(await r.content.read(MAX_ART + 1))
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            return None
+
+
+def disk_battery() -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    try:
+        du = psutil.disk_usage(disk_root())
+        out.update({"disk": round(du.percent), "disk_free": round(du.free / 1e9)})
+    except OSError:
+        pass
+    try:
+        b = psutil.sensors_battery()
+    except (AttributeError, OSError, RuntimeError):
+        b = None
+    if b is not None and b.percent is not None:
+        left = b.secsleft if isinstance(b.secsleft, int) and 0 < b.secsleft < 48 * 3600 else None
+        out.update({"bat": round(b.percent), "plug": bool(b.power_plugged), "bat_left": left})
+    else:
+        out.update({"bat": None, "plug": None, "bat_left": None})
+    return out
 
 
 def _r(v: float | None) -> int | None:

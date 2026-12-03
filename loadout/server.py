@@ -27,6 +27,8 @@ from aiohttp import WSMsgType, web
 from .actions import ActionError, Executor, LiveState
 from .audit import Audit
 from .config import ConfigError, ConfigStore, app_dir
+from .icons import IconCache
+from .meetings import Meetings
 from .platforms import get_platform
 from .platforms.base import Platform
 from .security import (DeviceStore, Pairing, TLS, TokenBucket, allowed_hosts, allowed_origins, choose_lan_ip,
@@ -38,6 +40,10 @@ try:
     from ._build import BUILD, DATE
 except ImportError:  # pragma: no cover
     BUILD, DATE = "dev", ""
+try:
+    from ._build import VERSION
+except ImportError:  # pragma: no cover
+    VERSION = "dev"
 
 COOKIE = "__Host-loadout"
 MAX_WS_MSG = 32 * 1024
@@ -135,6 +141,11 @@ class Controller:
         self._bg: set[asyncio.Task[Any]] = set()
         self.telemetry = Telemetry(self.store, self.plat, self.state, self.mark_changed)
         self.executor = Executor(self.store, self.plat, self.audit, self.state, self._confirm, self.mark_changed)
+        self.meetings = Meetings(self.store, self.plat, self.dir, self.mark_changed, VERSION)
+        self.executor.meetings = self.meetings
+        self.executor.context = lambda: {"net": dict(self.telemetry.net), "lan_ip": self.ip}
+        self.icons = IconCache(self.dir, self.plat)
+        self.update_info: dict[str, str] | None = None  # set by the GUI's update checker
         self._thread = threading.Thread(target=self._thread_main, name="loadout-server", daemon=True)
 
     # ================================================================== lifecycle (GUI thread)
@@ -153,6 +164,7 @@ class Controller:
         try:
             self.call(self._stop_site("Quit"), timeout=5)
             self.call(self.telemetry.stop(), timeout=5)
+            self.call(self.meetings.stop(), timeout=5)
         except Exception:  # noqa: BLE001
             pass
         self.loop.call_soon_threadsafe(self.loop.stop)
@@ -201,6 +213,7 @@ class Controller:
         err = self.store.reload()
         self.pairing.require_approval = self.store.snapshot()["server"]["require_pc_approval"]
         self.loop.call_soon_threadsafe(self._spawn, self._push_layout())
+        self.loop.call_soon_threadsafe(self._spawn, self._refresh_icons())
         return err
 
     def status(self) -> dict[str, Any]:
@@ -213,8 +226,12 @@ class Controller:
             "pending": [{"id": p.id, "name": p.name, "ip": p.ip} for p in self.pairing.waiting()],
             "devices": self.devices.public_list(), "connected": len(self._sockets),
             "fingerprint": self.tls.ca_fingerprint(), "config_error": self.store.error,
-            "dir": str(self.dir), "build": f"{BUILD} {DATE}".strip(),
+            "dir": str(self.dir), "build": f"{BUILD} {DATE}".strip(), "version": VERSION,
         }
+
+    def set_update(self, info: dict[str, str] | None) -> None:
+        self.update_info = info
+        self.loop.call_soon_threadsafe(self._spawn, self._push_layout())
 
     # ================================================================== loop side
     def _spawn(self, coro: Any) -> None:
@@ -226,6 +243,7 @@ class Controller:
     async def _main(self) -> None:
         self._load_static()
         await self.telemetry.start()
+        await self.meetings.start()
         self._spawn(self._discover_loop())
         self._spawn(self._broadcast_loop())
         self._spawn(self._pomo_loop())
@@ -312,7 +330,15 @@ class Controller:
                 self._discovered = {"d_" + hashlib.sha256(a["path"].encode()).hexdigest()[:12]: a for a in apps}
             except Exception:  # noqa: BLE001
                 pass
+            await self._refresh_icons()
             await asyncio.sleep(600)
+
+    async def _refresh_icons(self) -> None:
+        try:
+            if await self.icons.refresh(self.store.snapshot()["actions"]):
+                await self._push_layout()
+        except Exception:  # noqa: BLE001 - cosmetic
+            pass
 
     async def _pomo_loop(self) -> None:
         while True:
@@ -344,14 +370,27 @@ class Controller:
 
     def _state_msg(self) -> dict[str, Any]:
         snap = self.telemetry.snapshot()
-        return {"t": "state", **snap, "running": sorted(self.state.running), "tog": dict(self.state.toggles),
-                "mac": dict(self.state.macros), "paused": self.paused, "pomo": self.pomo.snapshot()}
+        tog = dict(self.state.toggles)
+        mtg = self.meetings.state()
+        if mtg is not None:  # in a meeting, the Mic key shows the meeting's own mute state
+            for aid, a in self.store.snapshot()["actions"].items():
+                if a["type"] == "toggle" and a["kind"] == "mic":
+                    tog[aid] = mtg["muted"]
+        return {"t": "state", **snap, "running": sorted(self.state.running), "tog": tog,
+                "mac": dict(self.state.macros), "paused": self.paused, "pomo": self.pomo.snapshot(), "mtg": mtg}
 
     def _library(self, cfg: dict[str, Any]) -> dict[str, Any]:
         lib: dict[str, Any] = {}
         for aid, a in cfg["actions"].items():  # names/icons/colours only: never paths or argv
             e: dict[str, Any] = {"n": a["name"], "i": a["icon"], "c": a["color"], "t": _kind(a["type"]),
                                  "confirm": bool(a.get("confirm") or a["type"] == "shell")}
+            img = self.icons.key_for(a)
+            if img:
+                e["img"] = img
+            if a["type"] == "evidence":
+                e["ev"] = True  # phone asks for an optional note before capturing
+            if a["type"] == "toggle" and a["kind"] == "mic":
+                e["mic"] = True
             if a["type"] == "toggle":
                 e["on"], e["off"] = a["on_label"], a["off_label"]
             if a["type"] == "macro":
@@ -370,7 +409,7 @@ class Controller:
             disc = [{"id": k, "n": v["name"][:24]} for k, v in self._discovered.items() if k not in cfg["actions"]]
         return {"t": "hello", "device": {"id": dev["id"], "name": dev["name"]}, "lib": self._library(cfg),
                 "disc": disc[:400], "pages": cfg["pages"], "look": cfg["look"], "paused": self.paused,
-                "build": f"{BUILD} {DATE}".strip()}
+                "build": f"{BUILD} {DATE}".strip(), "upd": self.update_info}
 
     async def _push_layout(self) -> None:
         for ws, meta in list(self._sockets.items()):
@@ -423,6 +462,8 @@ class Controller:
         app.router.add_post("/api/poll/start", self.h_poll_start)
         app.router.add_get("/api/poll/{cid}", self.h_poll)
         app.router.add_post("/api/msg/{cid}", self.h_msg)
+        app.router.add_get(r"/icon/{key:[0-9a-f]{16}}.png", self.h_icon)
+        app.router.add_get(r"/art/{key:[0-9a-f]{16}}", self.h_art)
         for route in STATIC:
             app.router.add_get(route, self.h_static)
         return app
@@ -467,6 +508,24 @@ class Controller:
         if request.path not in ("/",):
             resp.headers["Cache-Control"] = "no-cache"
         return resp
+
+    async def h_icon(self, request: web.Request) -> web.Response:
+        if not self._device(request):  # paired phones only (cookie is SameSite=Strict)
+            raise web.HTTPUnauthorized()
+        f = self.icons.file(request.match_info["key"])
+        if f is None:
+            raise web.HTTPNotFound()
+        body = await asyncio.to_thread(f.read_bytes)
+        return web.Response(body=body, headers={"Content-Type": "image/png", "Cache-Control": "private, max-age=86400"})
+
+    async def h_art(self, request: web.Request) -> web.Response:
+        if not self._device(request):
+            raise web.HTTPUnauthorized()
+        hit = self.telemetry.art.get(request.match_info["key"])
+        if hit is None:
+            raise web.HTTPNotFound()
+        body, ctype = hit
+        return web.Response(body=body, headers={"Content-Type": ctype, "Cache-Control": "private, max-age=3600"})
 
     async def h_ca(self, request: web.Request) -> web.Response:
         return web.Response(body=self.tls.ca_der(), headers={
@@ -651,7 +710,8 @@ class Controller:
             if not meta["press"].take():
                 await self._send(ws, {"t": "toast", "m": "Too many presses", "warn": True})
                 return
-            self._spawn(self._press(ws, aid, dev["name"]))
+            note = d.get("note") if isinstance(d.get("note"), str) else ""
+            self._spawn(self._press(ws, aid, dev["name"], note[:4000]))
         elif t == "media":
             cmd = d.get("cmd")
             if cmd not in ("toggle", "next", "prev", "mute", "volume_up", "volume_down") or self.paused:
@@ -688,6 +748,7 @@ class Controller:
                 return
             self.audit.event("app_added", device=dev["name"], app=app["name"])
             await self._push_layout()
+            self._spawn(self._refresh_icons())
         elif t == "pomo":
             cmd = d.get("cmd")
             if cmd == "set":
@@ -706,9 +767,9 @@ class Controller:
             await self._send(ws, {"t": "devices", "list": [
                 {"name": x["name"], "seen": x["seen"], "me": x["id"] == dev["id"]} for x in self.devices.public_list()]})
 
-    async def _press(self, ws: web.WebSocketResponse, aid: str, device: str) -> None:
+    async def _press(self, ws: web.WebSocketResponse, aid: str, device: str, note: str = "") -> None:
         try:
-            m = await self.executor.press(aid, device)
+            m = await self.executor.press(aid, device, note)
             await self._send(ws, {"t": "toast", "m": m})
         except ActionError as e:
             await self._send(ws, {"t": "toast", "m": str(e)[:120], "warn": True})

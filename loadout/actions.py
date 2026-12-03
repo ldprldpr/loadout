@@ -5,6 +5,7 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
+from . import evidence
 from .audit import Audit
 from .config import ConfigStore
 from .platforms.base import Platform, run
@@ -29,8 +30,10 @@ class Executor:
         self.store, self.plat, self.audit, self.state = store, plat, audit, state
         self.confirm, self.changed = confirm, changed
         self._sem = asyncio.Semaphore(4)
+        self.meetings: Any = None  # set by the Controller (Teams/Zoom mute state)
+        self.context: Callable[[], dict[str, Any]] = dict  # evidence context (network, LAN IP)
 
-    async def press(self, aid: str, device: str) -> str:
+    async def press(self, aid: str, device: str, note: str = "") -> str:
         cfg = self.store.snapshot()
         a = cfg["actions"].get(aid)
         if a is None:
@@ -45,7 +48,7 @@ class Executor:
                 raise ActionError("Not approved on the PC")
         async with self._sem:
             try:
-                msg = await self._run(aid, a, cfg, device)
+                msg = await self._run(aid, a, cfg, device, note)
             except ActionError:
                 raise
             except Exception as e:  # noqa: BLE001 - never leak tracebacks to the phone
@@ -54,7 +57,7 @@ class Executor:
         self.audit.event("press", device=device, action=aid, type=a["type"])
         return msg
 
-    async def _run(self, aid: str, a: dict[str, Any], cfg: dict[str, Any], device: str) -> str:
+    async def _run(self, aid: str, a: dict[str, Any], cfg: dict[str, Any], device: str, note: str = "") -> str:
         t = a["type"]
         p = self.plat
         if t == "app":
@@ -76,10 +79,25 @@ class Executor:
         if t == "screenshot":
             await asyncio.to_thread(p.screenshot, a["dir"])
             return "Screenshot saved on PC"
+        if t == "evidence":
+            png, _ = await asyncio.to_thread(evidence.capture, p, a["dir"], evidence.clean_note(note),
+                                             self.context(), device)
+            self.audit.event("evidence", device=device, file=png)
+            return "Evidence saved · " + png.replace("\\", "/").rsplit("/", 1)[-1]
         if t == "shell":
             cp = await asyncio.to_thread(run, a["argv"], a["timeout"])
             return f"{a['name']} finished (exit {cp.returncode})"
         if t == "toggle":
+            m = self.meetings
+            if a["kind"] == "mic" and m is not None:
+                st = m.state()
+                if st is not None:  # in a Teams/Zoom meeting: the key drives the meeting's own mute
+                    app = await m.set_muted(not st["muted"])
+                    self.state.toggles[aid] = not st["muted"]
+                    return f"{app}: {a['on_label'] if not st['muted'] else a['off_label']}"
+                if m.teams_needs_pairing():
+                    await m.request_teams_pairing()
+                    return "Teams: click Allow in Teams (needs an active meeting)"
             new = not self.state.toggles.get(aid, False)
             await self.set_toggle(aid, a, new, cfg)
             return f"{a['name']}: {a['on_label'] if new else a['off_label']}"

@@ -56,7 +56,8 @@ Use **Open config folder** in the PC window, edit `config.json`, then **Reload c
   "scope":   { "type": "url", "name": "Scope doc", "icon": "note", "url": "https://notion.so/..." },
   "mute":    { "type": "toggle", "kind": "mic", "name": "Mic", "icon": "mic", "on_label": "Muted", "off_label": "Live" },
   "vpn":     { "type": "toggle", "kind": "vpn", "name": "VPN", "icon": "shield", "on_label": "Up", "off_label": "Down" },
-  "snip":    { "type": "screenshot", "name": "Evidence", "icon": "cam", "dir": "~/Engagements/current/evidence" },
+  "snip":    { "type": "screenshot", "name": "Screenshot", "icon": "cam", "dir": "~/Downloads" },
+  "evidence":{ "type": "evidence", "name": "Evidence", "icon": "flag", "dir": "~/Engagements/acme/evidence" },
   "obsrec":  { "type": "hotkey", "name": "Record", "icon": "video", "keys": "ctrl+shift+r" },
   "nmap":    { "type": "shell", "name": "Quick scan", "icon": "net", "confirm": true, "timeout": 300,
                "argv": ["/opt/homebrew/bin/nmap", "-sV", "-T4", "-oA", "/Users/me/scans/quick", "10.10.10.0/24"] },
@@ -72,7 +73,8 @@ Use **Open config folder** in the PC window, edit `config.json`, then **Reload c
 | `hotkey` | `keys` like `ctrl+shift+m`, `cmd+space` | |
 | `media` | `cmd`: `play_pause`, `next`, `previous`, `volume_up`, `volume_down`, `mute` | |
 | `toggle` | `kind`: `mic`, `vpn`, or `custom` (+ `on`, `off`, `status` argv) | `status` exit code 0 = on |
-| `screenshot` | `dir` | |
+| `screenshot` | `dir` (default `~/Downloads`) | |
+| `evidence` | `dir` (default `~/Downloads`) | Phone asks for an optional note, then saves `evidence-<time>.png` + `.md` (local/UTC time, host, public IP, VPN + interface, LAN IP, Wi‑Fi, your note, SHA-256 of the PNG) |
 | `lock` | – | |
 | `shell` | `argv` (list, never a string), `timeout`, `confirm` | **off by default**: set `server.allow_shell_actions: true`. Always asks on the PC unless `"confirm": false` |
 | `macro` | `steps`: `do`, `close`, `set` + `value`, `wait` (ms) | max 20 steps, 30 s per wait, macros can't call macros |
@@ -99,7 +101,17 @@ If the tunnel interface is up but the public IP is outside `expected_egress_cidr
 - **Windows:** install [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) → Options → Remote Web Server → bind to **127.0.0.1**, port 8085 → Run. Don't bind it to 0.0.0.0: that exposes your sensors to the whole LAN without authentication.
 - **macOS:** `brew install macmon` (no sudo needed).
 
-**Pomodoro:** `"pomodoro": {"focus": 25, "short": 5, "long": 15, "rounds": 4, "auto": false}`, also editable from the phone (Customize → Pomodoro). The timer runs on the PC, so it keeps time while your phone is locked and all phones show the same timer.
+**Pomodoro:** `"pomodoro": {"focus": 25, "short": 5, "long": 15, "rounds": 4, "auto": false}`, also editable from the phone (Customize → Pomodoro: focus 25 min, 30 min, 1 hr or 2 hrs). The timer runs on the PC, so it keeps time while your phone is locked and all phones show the same timer.
+
+**App icons:** app keys show the real app icon, rendered on the PC and cached in `icons/` in the config folder. If one is missing the built-in glyph is used.
+
+**Meeting mute (Mic key):** during a Teams or Zoom meeting the Mic key shows and toggles the *meeting's* mute (label "Teams · Muted"). Outside meetings it controls the system microphone as before.
+- **Teams (new Teams, Windows and Mac):** Teams → Settings → Privacy → *Manage API* → turn on **Enable API**. Join a meeting, press the Mic key once and click **Allow** when Teams asks. Turn off with `"integrations": {"meetings": {"teams": false}}`.
+- **Zoom (macOS only):** works through Zoom's *Meeting* menu, so Loadout needs Accessibility permission (the same as hotkeys). Not available for Zoom on Windows.
+
+**Phone screen:** Customize → Screen: *Keep screen awake* (Wake Lock: iOS 16.4+, Android Chrome), *Dim when idle* (shows a big dim clock; tap to wake) and *Night dim* (10pm–6am: dimmer and sooner).
+
+**Updates:** every green build of `main` is published as a GitHub Release (`v1.<n>`). The app checks once at start and every 6 hours. When a newer one exists, the PC window shows **Download update**: it saves the zip for your OS to Downloads, checks its SHA-256 against the release's `SHA256SUMS`, and opens the folder. It never installs anything itself. Turn off with `"updates": {"enabled": false}`. To verify a build's provenance: `gh attestation verify Loadout-macos.zip -R ldprldpr/loadout`.
 
 **Other settings:** `server.port` (default 8443), `server.require_pc_approval` (keep `true`), `server.device_idle_expiry_days` (90), `server.trusted_networks`, `integrations.public_ip` (ipinfo.io by default, can be turned off), `integrations.weather` (Open-Meteo, set `lat`/`lon`).
 
@@ -117,6 +129,8 @@ If the tunnel interface is up but the public IP is outside `expected_egress_cidr
 | Phone stuck on "Connecting…" | Update to the latest build: it switches to compatibility mode automatically. On iPhone, also check *Settings → General → About → Certificate Trust Settings → Loadout Local CA* is on |
 | "Can't reach your PC" | The PC window must say **Running**; the phone must be on the same Wi‑Fi (not mobile data or a guest network); Mac firewall → allow Loadout |
 | Works in Safari, not from the home screen | Home-screen apps need the certificate fully trusted (see above) and keep their own login, so pair once more inside it |
+| Evidence/Screenshot key fails on Mac | System Settings → Privacy & Security → **Screen Recording** → enable Loadout, then restart it |
+| Mic key ignores Teams | Teams → Settings → Privacy → Manage API → Enable API, then press Mic during a meeting and click Allow in Teams |
 | Wrong address after connecting a VPN or second network | Loadout ignores VPN tunnels and stays on your trusted Wi‑Fi. Click **Stop → Start server** if you changed networks |
 
 ## 6. Security
@@ -125,6 +139,6 @@ See [`SECURITY_REVIEW.md`](SECURITY_REVIEW.md) for the threat model, findings an
 
 ```bash
 pip install --require-hashes --no-deps -r requirements/linux-dev.txt   # or requirements/lock.txt + pytest
-python -m pytest -q tests          # 82 live attack/regression tests
+python -m pytest -q tests          # 139 live attack/regression/browser tests
 bandit -q -r loadout -ll
 ```

@@ -21,6 +21,10 @@ from loadout import security
 from loadout.platforms.base import Platform
 
 
+PNG_1PX = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                        "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")
+
+
 class FakePlatform(Platform):
     name = "fake"
 
@@ -37,7 +41,16 @@ class FakePlatform(Platform):
     def open_url(self, url): self.calls.append(("url", url))
     def hotkey(self, keys): self.calls.append(("hotkey", keys))
     def lock(self): self.calls.append(("lock", None))
-    def screenshot(self, d): self.calls.append(("shot", d)); return "x.png"
+    def screenshot(self, d, name=None):
+        self.calls.append(("shot", d))
+        if name is None:
+            return "x.png"
+        p = Path(d) / name
+        p.write_bytes(PNG_1PX)
+        return str(p)
+
+    def app_icons(self, paths, size=128):
+        return {p: PNG_1PX for p in paths if "noicon" not in p}
     def close_app(self, a): self.calls.append(("close", a.get("path"))); return 1
     def mic_muted(self): return self.mic
     def set_mic_muted(self, m): self.calls.append(("mic", m)); self.mic = m
@@ -45,7 +58,7 @@ class FakePlatform(Platform):
 
     async def now_playing(self):
         return {"title": self.np_title, "artist": "<b>artist</b>", "app": "Spotify", "pos": 10, "dur": 200,
-                "playing": True, "sources": ["Spotify"]}
+                "playing": True, "sources": ["Spotify"], "art": getattr(self, "np_art", None)}
 
     async def media(self, cmd, source=None):
         self.calls.append(("media", cmd))
@@ -71,6 +84,9 @@ def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     cfg["integrations"]["weather"]["enabled"] = False
     cfg["actions"]["danger"] = {"type": "shell", "name": "Danger", "argv": ["/bin/echo", "pwned"]}
     cfg["actions"]["needs_ok"] = {"type": "url", "name": "Needs OK", "url": "https://example.com/", "confirm": True}
+    cfg["actions"]["evidence"]["dir"] = str(tmp_path / "evidence")
+    cfg["actions"]["burp"] = {"type": "app", "name": "Burp", "path": "/opt/burp/burp"}
+    cfg["integrations"]["meetings"] = {"teams": False, "zoom": False}
     (tmp_path / "config.json").write_text(json.dumps(cfg))
     from loadout.server import Controller
     plat = FakePlatform()

@@ -213,3 +213,32 @@ select:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
 .pdone .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
 .pdone .acts button{height:44px;padding:0 18px;border-radius:12px;border:0;font-size:14px;font-weight:600;cursor:pointer;background:var(--card);color:var(--ink)}
 .pdone .acts button.main{background:var(--pc,#E24B4A);color:#fff}
+
+/* ---- real app icons, album art, disk/battery, evidence sheet, idle dim ---- */
+.key img.ki{width:calc(var(--ki) * 1.35);height:calc(var(--ki) * 1.35);object-fit:contain;flex:none;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35));-webkit-user-drag:none}
+.pg img.ki{width:20px;height:20px;object-fit:contain}
+.np{--aw:20px;grid-template-columns:var(--aw) 1fr}
+.np.hasart{--aw:clamp(30px,10vh,44px)}
+.np .art{width:var(--aw);height:var(--aw);overflow:hidden}
+.dense .np.hasart .art{width:var(--aw);height:var(--aw)}
+.np .art img{width:100%;height:100%;object-fit:cover;display:block}
+@container (max-height:70px){.np{grid-template-columns:var(--aw) 1fr auto}}
+#tg2{margin-top:2px}
+.ptime.long{font-size:clamp(20px,7.6vh,32px)!important;letter-spacing:-.8px}
+.pchip.long{font-size:11px}
+textarea{font-family:inherit;-webkit-user-select:text;user-select:text}
+.evb{display:flex;flex-direction:column;gap:8px;width:min(640px,100%)}
+#evNote{width:100%;min-height:clamp(54px,24vh,120px);resize:none;border-radius:10px;border:1px solid var(--track);background:var(--bg);color:var(--ink);padding:8px 10px;font-size:15px}
+#evNote:focus{outline:2px solid var(--ac);outline-offset:-1px}
+.done.ghost2{background:var(--track);color:var(--ink)}
+.dimov{position:fixed;inset:0;z-index:5;background:#000;display:none;align-items:center;justify-content:center;cursor:pointer}
+.dimov.show{display:flex}
+.dbox{display:flex;flex-direction:column;align-items:center;gap:4px;opacity:.55;transition:transform 2s ease,opacity .6s;color:#e9eaee}
+.dbox .mu{color:#8d8f97}
+.night .dbox{opacity:.3}
+.dclk{font-size:clamp(56px,30vh,140px);font-weight:600;line-height:1;letter-spacing:-3px;font-variant-numeric:tabular-nums}
+.dpo{font-size:clamp(18px,7vh,30px);font-weight:600;font-variant-numeric:tabular-nums;color:var(--pc,#E24B4A)}
+.dpo:empty{display:none}
+.dhint{font-size:11px;margin-top:6px;opacity:.6}
+body.night .app{filter:brightness(.72)}
+@media (prefers-reduced-motion:reduce){.dbox{transition:none}}

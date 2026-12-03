@@ -2,26 +2,30 @@
 macmon temps (optional), MediaRemote via system osascript (works on 15.4+), input-volume mic mute."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 import plistlib
 import re
 import shutil
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
-from .base import Platform, expand, run, spawn
+from .base import ArtTracker, Platform, expand, run, spawn
 
 OPEN = "/usr/bin/open"
 OSASCRIPT = "/usr/bin/osascript"
 ROUTE = "/sbin/route"
 PING = "/sbin/ping"
 SCREENCAPTURE = "/usr/sbin/screencapture"
+SIPS = "/usr/bin/sips"
+MAX_ART_B64 = 2_900_000  # ~2 MB of image data
 
 _NOW_PLAYING_JXA = r"""
 ObjC.import('Foundation');
-function run() {
+function run(argv) {
   try {
     const b = $.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework/');
     b.load;
@@ -30,12 +34,18 @@ function run() {
     if (!item || item.isNil()) return '{}';
     const info = item.nowPlayingInfo;
     const g = k => { const v = info.valueForKey(k); return (v && !v.isNil()) ? ObjC.unwrap(v) : null; };
-    let app = null;
+    let app = null, art = null;
+    if (argv.length && argv[0] === 'art') {
+      try {
+        const a = info.valueForKey('kMRMediaRemoteNowPlayingInfoArtworkData');
+        if (a && !a.isNil() && a.length <= 2097152) art = ObjC.unwrap(a.base64EncodedStringWithOptions(0));
+      } catch (e) {}
+    }
     try { app = ObjC.unwrap(R.localNowPlayingPlayerPath.client.displayName); } catch (e) {}
     return JSON.stringify({
       title: g('kMRMediaRemoteNowPlayingInfoTitle'), artist: g('kMRMediaRemoteNowPlayingInfoArtist'),
       dur: g('kMRMediaRemoteNowPlayingInfoDuration'), pos: g('kMRMediaRemoteNowPlayingInfoElapsedTime'),
-      rate: g('kMRMediaRemoteNowPlayingInfoPlaybackRate'), app: app });
+      rate: g('kMRMediaRemoteNowPlayingInfoPlaybackRate'), app: app, art: art });
   } catch (e) { return JSON.stringify({ err: String(e) }); }
 }
 """
@@ -43,9 +53,77 @@ function run() {
 _SPOTIFY_AS = (
     'if application "Spotify" is running then\n'
     ' tell application "Spotify" to return (name of current track) & "\t" & (artist of current track) & "\t" & '
-    '(player position as string) & "\t" & ((duration of current track) / 1000 as string) & "\t" & (player state as string)\n'
+    '(player position as string) & "\t" & ((duration of current track) / 1000 as string) & "\t" & (player state as string)'
+    ' & "\t" & (artwork url of current track)\n'
     'end if'
 )
+
+
+_ZOOM_AS = (
+    'tell application "System Events"\n'
+    ' if not (exists process "zoom.us") then return "none"\n'
+    ' tell process "zoom.us"\n'
+    '  if not (exists menu bar item "Meeting" of menu bar 1) then return "none"\n'
+    '  set m to menu 1 of menu bar item "Meeting" of menu bar 1\n'
+    '  if exists (menu item "Mute audio" of m) then return "live"\n'
+    '  if exists (menu item "Unmute audio" of m) then return "muted"\n'
+    ' end tell\n'
+    'end tell\n'
+    'return "none"'
+)
+# Fixed scripts selected by a boolean: nothing from the phone is ever interpolated into AppleScript.
+_ZOOM_CLICK = {
+    True: 'tell application "System Events" to tell process "zoom.us" to click menu item "Mute audio" of '
+          'menu 1 of menu bar item "Meeting" of menu bar 1',
+    False: 'tell application "System Events" to tell process "zoom.us" to click menu item "Unmute audio" of '
+           'menu 1 of menu bar item "Meeting" of menu bar 1',
+}
+
+
+def _icons_appkit(paths: list[str], size: int) -> dict[str, bytes]:
+    """Render Finder icons with NSWorkspace into PNGs. Must run on the main thread."""
+    from AppKit import (NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext,  # type: ignore[import-not-found]
+                        NSWorkspace)
+    ws = NSWorkspace.sharedWorkspace()
+    out: dict[str, bytes] = {}
+    for p in paths:
+        try:
+            img = ws.iconForFile_(p)
+            rep = NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
+                None, size, size, 8, 4, True, False, NSDeviceRGBColorSpace, 0, 0)
+            ctx = NSGraphicsContext.graphicsContextWithBitmapImageRep_(rep)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.setCurrentContext_(ctx)
+            img.drawInRect_fromRect_operation_fraction_(((0, 0), (size, size)), ((0, 0), (0, 0)), 2, 1.0)
+            ctx.flushGraphics()
+            NSGraphicsContext.restoreGraphicsState()
+            data = rep.representationUsingType_properties_(4, {})  # 4 = PNG
+            if data is not None:
+                out[p] = bytes(data)
+        except Exception:  # noqa: BLE001 - one odd bundle must not stop the rest
+            continue
+    return out
+
+
+def _icon_sips(app: str, size: int) -> bytes | None:
+    """Fallback: convert the bundle's .icns with sips (no AppKit needed)."""
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as fh:
+            name = str(plistlib.load(fh).get("CFBundleIconFile") or "")
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return None
+    if not name or "/" in name or ".." in name:
+        return None
+    icns = os.path.join(app, "Contents", "Resources", name if name.endswith(".icns") else name + ".icns")
+    if not os.path.isfile(icns):
+        return None
+    with tempfile.TemporaryDirectory() as td:
+        out = os.path.join(td, "i.png")
+        cp = run([SIPS, "-s", "format", "png", "-Z", str(size), icns, "--out", out], timeout=10)
+        if cp.returncode != 0 or not os.path.isfile(out):
+            return None
+        with open(out, "rb") as fh:
+            return fh.read(1_000_000)
 
 
 # NX_KEYTYPE_* codes for the hardware media keys (IOKit/hidsystem/ev_keymap.h)
@@ -97,6 +175,7 @@ class MacPlatform(Platform):
         super().__init__()
         self._last_input_vol = 75
         self._np_cache: tuple[float, dict[str, Any] | None] = (0.0, None)
+        self._art = ArtTracker()
 
     def discover_apps(self) -> list[dict[str, str]]:
         roots = [Path("/Applications"), Path("/Applications/Utilities"), Path("/System/Applications"),
@@ -148,10 +227,12 @@ class MacPlatform(Platform):
             raise ValueError("unknown media key")
         _on_main(lambda: _post_media_key(NX_KEYS[cmd]))
 
-    def screenshot(self, directory: str) -> str:
+    def screenshot(self, directory: str, name: str | None = None) -> str:
         d = Path(expand(directory))
         d.mkdir(parents=True, exist_ok=True)
-        f = d / time.strftime("loadout-%Y%m%d-%H%M%S.png")
+        if name is not None and (Path(name).name != name or not name.endswith(".png")):
+            raise ValueError("bad screenshot name")
+        f = d / (name or time.strftime("loadout-%Y%m%d-%H%M%S.png"))
         cp = run([SCREENCAPTURE, "-x", str(f)], timeout=15)
         if cp.returncode != 0 or not f.exists():
             raise OSError("screencapture failed (grant Screen Recording to Loadout)")
@@ -234,25 +315,74 @@ class MacPlatform(Platform):
         import asyncio
         return await asyncio.to_thread(self._now_playing_sync)
 
-    def _now_playing_sync(self) -> dict[str, Any] | None:
+    def _jxa(self, art: bool) -> dict[str, Any]:
+        argv = [OSASCRIPT, "-l", "JavaScript", "-e", _NOW_PLAYING_JXA] + (["art"] if art else [])
         try:
-            raw = run([OSASCRIPT, "-l", "JavaScript", "-e", _NOW_PLAYING_JXA], timeout=4).stdout.strip()
+            raw = run(argv, timeout=4, max_out=MAX_ART_B64 + 8192).stdout.strip()
             d = json.loads(raw or "{}")
-        except (OSError, json.JSONDecodeError):
-            d = {}
+            return d if isinstance(d, dict) else {}
+        except (OSError, json.JSONDecodeError, RecursionError):
+            return {}
+
+    def _now_playing_sync(self) -> dict[str, Any] | None:
+        d = self._jxa(False)
         if d.get("title"):
-            return {"title": str(d["title"])[:120], "artist": str(d.get("artist") or "")[:120],
-                    "app": str(d.get("app") or "Media")[:24], "pos": _num(d.get("pos")) or 0,
-                    "dur": _num(d.get("dur")) or 0, "playing": (_num(d.get("rate")) or 0) > 0, "sources": []}
+            title, artist = str(d["title"])[:120], str(d.get("artist") or "")[:120]
+            res = {"title": title, "artist": artist,
+                   "app": str(d.get("app") or "Media")[:24], "pos": _num(d.get("pos")) or 0,
+                   "dur": _num(d.get("dur")) or 0, "playing": (_num(d.get("rate")) or 0) > 0, "sources": []}
+            if self._art.want(title, artist):
+                b64 = self._jxa(True).get("art")
+                data = None
+                if isinstance(b64, str) and len(b64) <= MAX_ART_B64:
+                    try:
+                        data = base64.b64decode(b64, validate=True)
+                    except ValueError:
+                        data = None
+                res.update(self._art.result(data))
+            return res
         try:  # fallback: Spotify's AppleScript dictionary (needs Automation permission)
             out = run([OSASCRIPT, "-e", _SPOTIFY_AS], timeout=4).stdout.strip()
         except OSError:
             return None
         parts = out.split("\t")
-        if len(parts) == 5:
-            return {"title": parts[0][:120], "artist": parts[1][:120], "app": "Spotify", "pos": _num(parts[2]) or 0,
-                    "dur": _num(parts[3]) or 0, "playing": parts[4] == "playing", "sources": ["Spotify"]}
+        if len(parts) >= 5:
+            r = {"title": parts[0][:120], "artist": parts[1][:120], "app": "Spotify", "pos": _num(parts[2]) or 0,
+                 "dur": _num(parts[3]) or 0, "playing": parts[4] == "playing", "sources": ["Spotify"]}
+            if len(parts) >= 6 and parts[5].startswith("https://"):
+                r["art_url"] = parts[5][:500]
+            return r
         return None
+
+    # ---- Zoom meeting mute (System Events; needs Accessibility) --------------------
+    def zoom_state(self) -> str | None:
+        try:
+            out = run([OSASCRIPT, "-e", _ZOOM_AS], timeout=4).stdout.strip()
+        except OSError:
+            return None
+        return out if out in ("muted", "live") else None
+
+    def zoom_set_muted(self, muted: bool) -> bool:
+        try:
+            return run([OSASCRIPT, "-e", _ZOOM_CLICK[bool(muted)]], timeout=4).returncode == 0
+        except OSError:
+            return False
+
+    # ---- real app icons ---------------------------------------------------------------
+    def app_icons(self, paths: list[str], size: int = 128) -> dict[str, bytes]:
+        paths = [p for p in paths if os.path.isabs(p) and os.path.exists(p)]
+        out: dict[str, bytes] = {}
+        if paths:
+            try:
+                out = _on_main(lambda: _icons_appkit(paths, size), timeout=3 + 0.05 * len(paths)) or {}
+            except Exception:  # noqa: BLE001 - AppKit missing / main thread busy: use sips
+                out = {}
+        for p in paths:
+            if p not in out and p.endswith(".app"):
+                data = _icon_sips(p, size)
+                if data:
+                    out[p] = data
+        return out
 
 
 def _num(v: Any) -> float | None:

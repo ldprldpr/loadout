@@ -2,6 +2,7 @@
 Core Audio mic mute, LockWorkStation. Helper binaries are called by absolute System32 path."""
 from __future__ import annotations
 
+import base64
 import ctypes
 import json
 import os
@@ -10,7 +11,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .base import Platform, expand, run, spawn
+from .base import ArtTracker, Platform, expand, run, spawn
 
 SYS32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 POWERSHELL = str(SYS32 / "WindowsPowerShell" / "v1.0" / "powershell.exe")
@@ -24,6 +25,55 @@ _RESOLVE_PS = (
     "$p=[Console]::In.ReadToEnd()|ConvertFrom-Json;$s=New-Object -ComObject WScript.Shell;"
     "$p|ForEach-Object{[pscustomobject]@{p=$_;t=$s.CreateShortcut($_).TargetPath}}|ConvertTo-Json -Compress"
 )
+
+
+# High-resolution shell icons (IShellItemImageFactory, same as Explorer) -> PNG, alpha preserved by reading the
+# DIB section top-down with GetDIBits. Paths arrive on stdin as JSON; output is JSON {path: base64 PNG}.
+_ICONS_PS = r"""
+$ErrorActionPreference='Stop'
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System; using System.Drawing; using System.Drawing.Imaging; using System.IO; using System.Runtime.InteropServices;
+[ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IShellItemImageFactory { [PreserveSig] int GetImage(LSz size, int flags, out IntPtr phbm); }
+[StructLayout(LayoutKind.Sequential)] struct LSz { public int cx; public int cy; }
+[StructLayout(LayoutKind.Sequential)] struct BMP { public int t; public int w; public int h; public int wb; public ushort p; public ushort bpp; public IntPtr bits; }
+[StructLayout(LayoutKind.Sequential)] struct BIH { public int sz; public int w; public int h; public ushort pl; public ushort bc; public int comp; public int si; public int x; public int y; public int cu; public int ci; }
+public static class LoadoutIcons {
+  [DllImport("shell32.dll", CharSet=CharSet.Unicode, PreserveSig=false)]
+  static extern void SHCreateItemFromParsingName(string p, IntPtr bc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory f);
+  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr h);
+  [DllImport("gdi32.dll")] static extern int GetObject(IntPtr h, int c, out BMP b);
+  [DllImport("gdi32.dll")] static extern int GetDIBits(IntPtr dc, IntPtr bm, uint s, uint n, [Out] byte[] px, ref BIH bi, uint u);
+  [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr w);
+  [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr w, IntPtr dc);
+  public static string Png(string path, int size) {
+    IShellItemImageFactory f;
+    SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out f);
+    IntPtr hb;
+    if (f.GetImage(new LSz { cx = size, cy = size }, 0x1, out hb) != 0) return null;
+    try {
+      BMP b; GetObject(hb, Marshal.SizeOf(typeof(BMP)), out b);
+      int w = b.w, h = b.h; if (w <= 0 || h <= 0 || w > 512 || h > 512) return null;
+      var bi = new BIH { sz = 40, w = w, h = -h, pl = 1, bc = 32 };
+      var px = new byte[w * h * 4]; IntPtr dc = GetDC(IntPtr.Zero);
+      try { if (GetDIBits(dc, hb, 0, (uint)h, px, ref bi, 0) == 0) return null; } finally { ReleaseDC(IntPtr.Zero, dc); }
+      bool alpha = false; for (int i = 3; i < px.Length; i += 4) if (px[i] != 0) { alpha = true; break; }
+      if (!alpha) for (int i = 3; i < px.Length; i += 4) px[i] = 255;
+      using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb)) {
+        var d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+        for (int y = 0; y < h; y++) Marshal.Copy(px, y * w * 4, d.Scan0 + y * d.Stride, w * 4);
+        bmp.UnlockBits(d);
+        using (var ms = new MemoryStream()) { bmp.Save(ms, ImageFormat.Png); return Convert.ToBase64String(ms.ToArray()); }
+      }
+    } finally { DeleteObject(hb); }
+  }
+}
+'@
+$paths=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$o=@{}
+foreach($p in $paths){ try { $b=[LoadoutIcons]::Png([string]$p, SIZE); if($b){$o[[string]$p]=$b} } catch {} }
+$o|ConvertTo-Json -Compress
+"""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -186,6 +236,48 @@ class WindowsPlatform(Platform):
         from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as M
         return await M.request_async()
 
+    _art = ArtTracker()
+
+    async def _thumbnail(self, props: Any) -> bytes | None:
+        try:
+            ref = props.thumbnail
+            if ref is None:
+                return None
+            from winrt.windows.storage.streams import Buffer, InputStreamOptions
+            stream = await ref.open_read_async()
+            size = int(stream.size)
+            if not 0 < size <= 2 * 1024 * 1024:
+                return None
+            buf = Buffer(size)
+            res = await stream.read_async(buf, size, InputStreamOptions.READ_AHEAD)
+            try:
+                return bytes(memoryview(res))  # pywinrt IBuffer supports the buffer protocol
+            except TypeError:
+                return bytes(memoryview(buf))[: int(res.length)]
+        except Exception:  # noqa: BLE001 - artwork is optional
+            return None
+
+    def app_icons(self, paths: list[str], size: int = 128) -> dict[str, bytes]:
+        paths = [p for p in paths if os.path.isabs(p) and os.path.exists(p)][:400]
+        if not paths:
+            return {}
+        try:
+            cp = run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command",
+                      _ICONS_PS.replace("SIZE", str(int(size)))], timeout=90, stdin=json.dumps(paths),
+                     max_out=64 * 1024 * 1024)
+            data = json.loads(cp.stdout or "{}")
+        except (OSError, ValueError, json.JSONDecodeError):
+            return {}
+        out: dict[str, bytes] = {}
+        if isinstance(data, dict):
+            for p, b in data.items():
+                if p in paths and isinstance(b, str):
+                    try:
+                        out[p] = base64.b64decode(b, validate=True)
+                    except ValueError:
+                        continue
+        return out
+
     async def now_playing(self) -> dict[str, Any] | None:
         try:
             mgr = await self._manager()
@@ -201,8 +293,13 @@ class WindowsPlatform(Platform):
         tl = cur.get_timeline_properties()
         pb = cur.get_playback_info()
         app = cur.source_app_user_model_id or ""
+        title, artist = (props.title or "")[:120], (props.artist or "")[:120]
+        extra: dict[str, Any] = {}
+        if title and self._art.want(title, artist):
+            extra = self._art.result(await self._thumbnail(props))
         return {
-            "title": (props.title or "")[:120], "artist": (props.artist or "")[:120],
+            **extra,
+            "title": title, "artist": artist,
             "app": _app_label(app), "pos": tl.position.total_seconds() if tl else 0,
             "dur": tl.end_time.total_seconds() if tl else 0,
             "playing": int(pb.playback_status) == 4 if pb else False,

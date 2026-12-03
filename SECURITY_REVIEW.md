@@ -193,6 +193,21 @@ Field testing showed iOS Safari pairing successfully (HTTPS) but never opening t
 
 New phone command `{"t":"pomo","cmd":…}`. It's accepted only on authenticated WebSocket or poll sessions, under the same rate limits. Only `start|pause|skip|reset|more|set` are recognized; anything else is ignored. `set` goes through `validate_pomodoro` (integers in fixed ranges, booleans rejected as numbers), and invalid input is refused without saving. The timer uses `time.monotonic()` and sends phones seconds remaining, so neither the PC's nor the phone's clock can skew it. Timer exceptions are contained in the loop. PC notices contain only fixed text and numbers. **Tests:** `tests/test_pomodoro.py` (12), `tests/test_browser_pomo.py` (2).
 
+### Addendum (3 Dec 2026): icons, artwork, evidence, meeting mute, updates
+
+| Feature | New surface | Controls | Tests |
+|---|---|---|---|
+| App icons | `GET /icon/<16 hex>.png` | Paired cookie required (401 otherwise). Route regex allows only 16 hex chars, so no traversal. Only PNGs that pass a magic-byte check and are ≤ 1 MB are cached (`0600`). Rendered from PC-config paths only. Windows passes paths to PowerShell on stdin as JSON, never in the script text | `test_app_icons_served_to_paired_phones_only` |
+| Album art | `GET /art/<16 hex>` | Paired cookie required. Bytes are accepted only if they sniff as PNG, JPEG, WebP or GIF (SVG and HTML are refused, so no script runs from an image), ≤ 2 MB, at most 4 kept in memory. Remote fetch is limited to `https://i.scdn.co` (Spotify CDN) with no redirects. `nosniff` + CSP `img-src 'self'` | `test_artwork_*` (8) |
+| Evidence capture | `press` with `note` | The phone supplies only note text: cleaned (control and bidi characters removed), capped at 2000 characters, and written inside a Markdown fence longer than any backtick run in the note, so it can't render links, images or HTML. Folder comes from config; filenames are generated on the PC (`../` refused); `open(…, "x")` never overwrites. The SHA-256 of the PNG is recorded for chain of custody | `test_capture_*`, `test_note_*`, `test_evidence_key_over_websocket`, browser |
+| Teams mute | Outbound `ws://127.0.0.1:8124` | Loopback only. Messages are capped at 64 KB and parsed as data. The pairing token is accepted only if it matches `[A-Za-z0-9._~+/=-]{8,512}` and is stored `0600`. The connection is attempted only while a Teams process runs | `test_teams_messages_parsed_and_token_saved_privately` |
+| Zoom mute (macOS) | `osascript` System Events | Two fixed scripts picked by a boolean; no phone data reaches AppleScript | `test_mic_key_drives_meeting_mute_not_system_mic` |
+| Update notifier | Outbound HTTPS to GitHub | HTTPS and GitHub hosts only, redirects included (`api.github.com`, `github.com`, `objects/release-assets.githubusercontent.com`). The repo name is validated. Downloads are capped at 400 MB and written with `x` mode, and SHA-256 is verified against `SHA256SUMS`; on a mismatch the file is deleted. Nothing is ever executed | `test_update_*`, `test_updater_only_talks_to_github_over_https` (5) |
+| Release job | CI `contents: write` | Only the release job has write permission, and it doesn't check out or run repo code; it only downloads the built artifacts. Actions are SHA-pinned. Each zip gets a Sigstore build-provenance attestation | – |
+
+**Residual (R11):** `SHA256SUMS` comes from the same release as the zip. It catches corruption and CDN tampering, but not a compromised GitHub account. The provenance attestation (`gh attestation verify`) ties the zip to this workflow run; code signing (recommendation 1) remains the stronger fix.
+**Residual (R12):** the Teams third-party API is reverse-engineered and unofficial. Microsoft has announced the retirement of legacy third-party meeting-control APIs (Message Center MC1266901) without saying which interfaces are affected, so this feature may stop working without warning. The Mic key then falls back to the system microphone.
+
 ## 6. Residual risks (accepted)
 
 | # | Risk | Rationale / mitigation |

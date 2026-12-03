@@ -35,7 +35,13 @@ ICONS = {
     "video", "tv", "pad", "net", "note", "users", "calc", "cam", "mail", "bolt", "cast", "moon",
     "sun", "play", "key", "flag", "box", "wifi",
 }
-ACTION_TYPES = {"app", "url", "hotkey", "media", "shell", "toggle", "lock", "screenshot", "macro"}
+ACTION_TYPES = {"app", "url", "hotkey", "media", "shell", "toggle", "lock", "screenshot", "evidence", "macro"}
+DIM_MINUTES = (0, 1, 2, 5, 10)
+REPO_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+DEFAULT_SHOT_DIR = "~/Downloads"
+LEGACY_SHOT_DIR = "~/Pictures/Loadout"
+EVIDENCE_DEFAULT = {"type": "evidence", "name": "Evidence", "icon": "flag", "color": "#993556",
+                    "dir": DEFAULT_SHOT_DIR}
 TOGGLE_KINDS = {"mic", "vpn", "custom"}
 
 MAX_PAGES = 6
@@ -124,7 +130,8 @@ def default_config() -> dict[str, Any]:
                  "color": "#3B6D11"},
         "lock": {"type": "lock", "name": "Lock PC", "icon": "lock", "color": "#5F5E5A"},
         "shot": {"type": "screenshot", "name": "Screenshot", "icon": "cam", "color": "#993556",
-                 "dir": "~/Pictures/Loadout"},
+                 "dir": DEFAULT_SHOT_DIR},
+        "evidence": dict(EVIDENCE_DEFAULT),
         "engage": {"type": "macro", "name": "Engage", "icon": "bolt", "color": "#993C1D",
                    "steps": [{"set": "vpn", "value": True}, {"wait": 1500}, {"do": "terminal"},
                              {"do": "browser"}]},
@@ -147,18 +154,21 @@ def default_config() -> dict[str, Any]:
             "lhm_url": "http://127.0.0.1:8085/data.json",
             "macmon": True,
             "macos_request_location": True,
+            "meetings": {"teams": True, "zoom": True},
         },
+        "updates": {"enabled": True, "repo": "ldprldpr/loadout"},
         "vpn": {"interfaces": [], "expected_egress_cidrs": [], "up": [], "down": []},
         "actions": actions,
         "look": {"theme": "midnight", "ac": "#5DCAA5", "ks": "solid", "kr": 14, "grid": "5x2",
                  "side": "left", "w": {k: True for k in WIDGETS},
-                 "tz": ["UTC", "Europe/London", "America/New_York"]},
+                 "tz": ["UTC", "Europe/London", "America/New_York"],
+                 "awake": True, "dim": 2, "night": True},
         "pomodoro": dict(POMO_DEFAULT),
         "pages": [
             {"n": "Work", "slots": [{"k": k, "c": None} for k in
                                     ["browser", "terminal", "files", "mic", "play", "shot", "lock"]]},
             {"n": "Pentest", "slots": [{"k": k, "c": None} for k in
-                                       ["engage", "vpn", "terminal", "browser", "shot", "wrap", "mic"]]},
+                                       ["engage", "vpn", "terminal", "browser", "evidence", "shot", "wrap", "mic"]]},
         ],
     }
 
@@ -254,11 +264,11 @@ def validate_action(aid: str, a: Any, all_ids: set[str]) -> dict[str, Any]:
             out["on"] = _argv(a.get("on"), f"action {aid}.on")
             out["off"] = _argv(a.get("off"), f"action {aid}.off")
             out["status"] = _argv(a.get("status"), f"action {aid}.status")
-    elif t == "screenshot":
-        d = a.get("dir", "~/Pictures/Loadout")
-        if not isinstance(d, str) or "\x00" in d:
+    elif t in ("screenshot", "evidence"):
+        d = a.get("dir", DEFAULT_SHOT_DIR)
+        if not isinstance(d, str) or not d or "\x00" in d or len(d) > 512:
             raise ConfigError(f"action {aid}: dir must be a path")
-        out["dir"] = d
+        out["dir"] = DEFAULT_SHOT_DIR if d == LEGACY_SHOT_DIR else d  # migrate the old default
     elif t == "macro":
         steps = a.get("steps")
         if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_MACRO_STEPS:
@@ -289,7 +299,7 @@ def validate_action(aid: str, a: Any, all_ids: set[str]) -> dict[str, Any]:
 
 
 POMO_DEFAULT = {"focus": 25, "short": 5, "long": 15, "rounds": 4, "auto": False}
-POMO_RANGES = {"focus": (5, 90), "short": (1, 30), "long": (5, 60), "rounds": (2, 8)}
+POMO_RANGES = {"focus": (5, 120), "short": (1, 30), "long": (5, 60), "rounds": (2, 8)}
 
 
 def validate_pomodoro(v: Any) -> dict[str, Any]:
@@ -322,6 +332,9 @@ def validate_look(v: Any) -> dict[str, Any]:
     w = v.get("w") if isinstance(v.get("w"), dict) else {}
     out["w"] = {k: bool(w.get(k, True)) for k in WIDGETS}
     tz = v.get("tz") if isinstance(v.get("tz"), list) else []
+    out["awake"] = bool(v.get("awake", d["awake"]))
+    out["dim"] = v["dim"] if v.get("dim") in DIM_MINUTES and not isinstance(v.get("dim"), bool) else d["dim"]
+    out["night"] = bool(v.get("night", d["night"]))
     out["tz"] = [(z if isinstance(z, str) and len(z) <= 40 and TZ_RE.match(z) else "") for z in (tz + ["", "", ""])[:3]]
     return out
 
@@ -411,6 +424,17 @@ def validate_config(raw: Any) -> dict[str, Any]:
         cfg["integrations"]["lhm_url"] = lhm
         cfg["integrations"]["macmon"] = bool(integ.get("macmon", True))
         cfg["integrations"]["macos_request_location"] = bool(integ.get("macos_request_location", True))
+        mt = integ.get("meetings", {})
+        if isinstance(mt, dict):
+            cfg["integrations"]["meetings"] = {"teams": bool(mt.get("teams", True)), "zoom": bool(mt.get("zoom", True))}
+
+    up = raw.get("updates", {})
+    if not isinstance(up, dict):
+        raise ConfigError("updates: must be an object")
+    repo = up.get("repo", base["updates"]["repo"])
+    if not isinstance(repo, str) or not REPO_RE.match(repo):
+        raise ConfigError("updates.repo: use owner/name")
+    cfg["updates"] = {"enabled": bool(up.get("enabled", True)), "repo": repo}
 
     vpn = raw.get("vpn", {})
     if not isinstance(vpn, dict):
@@ -431,6 +455,9 @@ def validate_config(raw: Any) -> dict[str, Any]:
     acts = raw.get("actions", base["actions"])
     if not isinstance(acts, dict) or not acts or len(acts) > 200:
         raise ConfigError("actions: 1-200 actions")
+    if "actions" in raw and "evidence" not in acts and len(acts) < 200 and \
+            not any(isinstance(a, dict) and a.get("type") == "evidence" for a in acts.values()):
+        acts = {**acts, "evidence": dict(EVIDENCE_DEFAULT)}  # migration: older configs gain the key
     ids = set(acts)
     cfg["actions"] = {aid: validate_action(aid, a, ids) for aid, a in acts.items()}
     # Macros may only reference non-macro actions (no nesting / loops).

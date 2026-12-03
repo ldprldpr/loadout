@@ -23,7 +23,8 @@ CREATE_NEW_PROCESS_GROUP = 0x00000200
 MAX_OUT = 256 * 1024
 
 
-def run(argv: list[str], timeout: float = 10.0, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+def run(argv: list[str], timeout: float = 10.0, stdin: str | None = None,
+        max_out: int = MAX_OUT) -> subprocess.CompletedProcess[str]:
     """Run a helper command, capture output, never through a shell, hidden console on Windows."""
     if not argv or not all(isinstance(a, str) for a in argv):
         raise ValueError("argv must be a non-empty list of strings")
@@ -34,7 +35,7 @@ def run(argv: list[str], timeout: float = 10.0, stdin: str | None = None) -> sub
     cp = subprocess.run(  # nosec B603
         argv, input=stdin, capture_output=True, text=True, timeout=timeout, check=False,
         encoding="utf-8", errors="replace", **kw)
-    cp.stdout = (cp.stdout or "")[:MAX_OUT]
+    cp.stdout = (cp.stdout or "")[:max_out]
     cp.stderr = (cp.stderr or "")[:MAX_OUT]
     return cp
 
@@ -161,11 +162,13 @@ class Platform:
     def lock(self) -> None:
         raise NotImplementedError("lock is not supported on this OS")
 
-    def screenshot(self, directory: str) -> str:
+    def screenshot(self, directory: str, name: str | None = None) -> str:
         from PIL import ImageGrab
         d = Path(expand(directory))
         d.mkdir(parents=True, exist_ok=True)
-        f = d / time.strftime("loadout-%Y%m%d-%H%M%S.png")
+        if name is not None and (Path(name).name != name or not name.endswith(".png")):
+            raise ValueError("bad screenshot name")
+        f = d / (name or time.strftime("loadout-%Y%m%d-%H%M%S.png"))
         ImageGrab.grab(all_screens=True).save(f)
         return str(f)
 
@@ -243,6 +246,45 @@ class Platform:
 
     def request_location(self) -> None:  # macOS only
         return None
+
+    # ---- meetings / icons (overridden per OS) ---------------------------------------
+    def zoom_state(self) -> str | None:
+        return None
+
+    def zoom_set_muted(self, muted: bool) -> bool:
+        return False
+
+    def app_icons(self, paths: list[str], size: int = 128) -> dict[str, bytes]:
+        """PNG icon bytes for app paths (best effort; missing entries fall back to the built-in glyph)."""
+        return {}
+
+
+class ArtTracker:
+    """Fetch artwork once per track. Players often publish artwork a moment after the title, so for a few
+    seconds a miss is reported as pending instead of final."""
+
+    GRACE = 6.0
+
+    def __init__(self) -> None:
+        self.key: tuple[str, str] | None = None
+        self.since = 0.0
+        self.done = False
+
+    def want(self, title: str, artist: str) -> bool:
+        k = (title, artist)
+        if k != self.key:
+            self.key, self.since, self.done = k, time.monotonic(), False
+        return not self.done
+
+    def result(self, data: bytes | None) -> dict[str, Any]:
+        if data:
+            self.done = True
+            return {"art": data}
+        if time.monotonic() - self.since < self.GRACE:
+            return {"art_pending": True}
+        self.done = True
+        return {}
+
 
 
 def _same_user(proc_user: str | None, me: str) -> bool:

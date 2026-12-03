@@ -68,6 +68,10 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const HEX=/^#[0-9A-Fa-f]{6}$/;
 const col=c=>HEX.test(c||'')?c:'#444441';
 const icn=n=>Object.prototype.hasOwnProperty.call(P,n)?n:'app';
+const KEY16=/^[0-9a-f]{16}$/;
+const img=(k,fb)=>KEY16.test(k||'')?'<img class="ki" src="/icon/'+k+'.png" alt="" data-fb="'+icn(fb)+'" draggable="false">':ic(fb);
+/* CSP forbids inline onerror: swap a broken icon for its glyph with one capturing listener */
+document.addEventListener('error',e=>{const t=e.target;if(t&&t.tagName==='IMG'&&t.classList.contains('ki')){const w=document.createElement('span');w.innerHTML=ic(t.dataset.fb||'app');t.replaceWith(w.firstChild)}},true);
 const ic=(n,st)=>'<svg class="i" viewBox="0 0 24 24" aria-hidden="true"'+(st?' style="'+st+'"':'')+'>'+P[icn(n)]+'</svg>';
 document.querySelectorAll('[data-i]').forEach(e=>e.innerHTML=ic(e.dataset.i));
 $('ebIco').innerHTML=ic('edit');$('cz').innerHTML=ic('sliders');$('infoIco').innerHTML=ic('info');
@@ -83,7 +87,7 @@ const tzOk=z=>{try{new Intl.DateTimeFormat('en',{timeZone:z});return true}catch(
 const GRIDS=['4x2','5x2','6x2','4x3','5x3','6x3'];
 
 /* ---------------- state ---------------- */
-let LIB={},DISC=[],PAGES=[],LOOK=null,ST={running:[],tog:{},mac:{},paused:false},ME=null;
+let LIB={},DISC=[],PAGES=[],LOOK=null,ST={running:[],tog:{},mac:{},paused:false,mtg:null},ME=null;
 let cur=0,ed=false,tgt=null,ws=null,tmo,backoff=1000,pendingAdd=null,np=null,npAt=0;
 const dims=()=>(LOOK?LOOK.grid:'5x2').split('x').map(Number);
 const count=()=>{const[c,r]=dims();return c*r};
@@ -112,12 +116,13 @@ $('wcg').style.gridTemplateColumns='repeat('+Math.max(tz.length,1)+',minmax(0,1f
 function keyInner(s){if(!s||!LIB[s.k])return ic('plus')+'<span class="nm">'+(ed?'Add':'')+'</span><span class="st" style="visibility:hidden"><b></b>·</span>';
 const m=LIB[s.k];let icon=m.i,st='',extra='';
 if(m.t==='toggle'){const on=!!ST.tog[s.k];if(s.k==='vpn'||m.i==='shield')icon=on?'shield':'shieldoff';if(m.i==='mic')icon=on?'micoff':'mic';
- st='<span class="st" style="--sc:'+(on?(m.i==='mic'?'#F09595':'#5DCAA5'):(m.i==='mic'?'#5DCAA5':'#FAC775'))+'"><b></b>'+esc(on?m.on:m.off)+'</span>'}
+ const mt=m.mic&&ST.mtg&&typeof ST.mtg==='object'?String(ST.mtg.app||'').slice(0,12)+' · ':'';
+ st='<span class="st" style="--sc:'+(on?(m.i==='mic'?'#F09595':'#5DCAA5'):(m.i==='mic'?'#5DCAA5':'#FAC775'))+'"><b></b>'+esc(mt+(on?m.on:m.off))+'</span>'}
 if(m.t==='app'&&ST.running.includes(s.k))extra+='<i class="run" title="Running"></i>';
 if(m.confirm)extra+='<span class="lock" title="Needs approval on the PC">'+ic('lock','font-size:12px')+'</span>';
 if(m.t==='macro'){extra+='<span class="mtag">'+(m.steps||[]).length+' steps</span>';const r=ST.mac[s.k];if(r){st='<span class="st" style="--sc:'+(r.done?'#5DCAA5':'#FAC775')+'"><b></b>'+(r.done?'Done':(+r.i)+'/'+(+r.n)+' · '+esc(r.txt))+'</span>';extra+='<i class="prog" style="width:'+Math.round((+r.i)/(+r.n||1)*100)+'%"></i>'}}
 if(!st)st='<span class="st" style="visibility:hidden" aria-hidden="true"><b></b>·</span>';
-return extra+ic(icon)+'<span class="nm">'+esc(m.n)+'</span>'+st}
+return extra+(m.img?img(m.img,icon):ic(icon))+'<span class="nm">'+esc(m.n)+'</span>'+st}
 function keyColor(s){return s&&LIB[s.k]?col(s.c||LIB[s.k].c):'transparent'}
 function buildPages(){const[c,r]=dims(),n=count(),el=$('pages');
 el.innerHTML=PAGES.map((p,pi)=>'<div class="page" role="tabpanel" aria-label="'+esc(p.n)+'" style="grid-template-columns:repeat('+c+',minmax(0,1fr));grid-template-rows:repeat('+r+',minmax(0,1fr))">'+Array.from({length:n},(_,si)=>{const s=(p.slots||[])[si]||null;const empty=!s||!LIB[s.k];return '<button class="key'+(empty?' empty':'')+'" data-p="'+pi+'" data-s="'+si+'" style="--kc:'+keyColor(s)+'">'+keyInner(s)+'</button>'}).join('')+'</div>').join('');
@@ -134,8 +139,16 @@ $('pages').addEventListener('click',e=>{const b=e.target.closest('.key');if(!b)r
 if(ed){tgt=[pi,si];openPick();return}
 if(!s||!LIB[s.k]){say('Tap Edit to add a key');return}
 if(ST.paused){say('Paused on the PC',true);return}
+if(LIB[s.k].ev){openEv(s.k);return}
 if(LIB[s.k].confirm)say('Approve on your PC…');
 send({t:'press',id:s.k})});
+
+/* ---------------- evidence capture ---------------- */
+let evK=null;
+function openEv(k){evK=k;$('evT').textContent=LIB[k].n||'Capture evidence';$('evNote').value='';$('evs').classList.add('show');setTimeout(()=>{try{$('evNote').focus()}catch(e){}},50)}
+function closeEv(){$('evs').classList.remove('show');try{$('evNote').blur()}catch(e){}}
+$('evGo').addEventListener('click',()=>{if(!evK)return;const note=$('evNote').value.slice(0,2000);closeEv();if(LIB[evK]&&LIB[evK].confirm)say('Approve on your PC…');else say('Capturing…');send({t:'press',id:evK,note});evK=null});
+$('evNo').addEventListener('click',()=>{closeEv();evK=null});
 
 /* ---------------- picker ---------------- */
 function openPick(){const[pi,si]=tgt,pg=PAGES[pi];pg.slots=pg.slots||[];const s=pg.slots[si]||null,m=s&&LIB[s.k],used=pg.slots.slice(0,count()).filter(Boolean).map(x=>x.k);
@@ -143,7 +156,7 @@ $('pickT').textContent=pg.n+' · slot '+(si+1)+(m?' · '+m.n:'');
 $('pickSteps').innerHTML=m&&m.t==='macro'?'<div class="sec">Steps · run in order on the PC</div><div class="steps">'+(m.steps||[]).map((t,j)=>(j?'<i>→</i>':'')+'<span>'+esc(t)+'</span>').join('')+'</div>':'';
 $('kcol').innerHTML=KCOL.map(c=>'<button data-c="'+(c||'')+'" class="'+(s&&(s.c||null)===c?'sel':'')+'" style="background:'+(c||(m?col(m.c):'#444441'))+'" aria-label="'+(c?'Color '+c:'Default color')+'">'+(c?'':'<span style="color:#fff;font-size:10px;font-weight:700">A</span>')+'</button>').join('');
 const grp=[['app','Apps'],['toggle','Toggles · show live state'],['act','Actions'],['macro','Multi-step']];
-let html=grp.map(([t,l])=>{const ids=Object.keys(LIB).filter(k=>LIB[k].t===t);if(!ids.length)return '';return '<div class="pgrp"><span>'+l+'</span></div><div class="pg">'+ids.map(k=>{const a=LIB[k];return '<button data-k="'+esc(k)+'" class="'+(s&&k===s.k?'cur':used.includes(k)?'used':'')+'" style="background:'+col(a.c)+'">'+ic(a.i)+'<span>'+esc(a.n)+'</span></button>'}).join('')+'</div>'}).join('');
+let html=grp.map(([t,l])=>{const ids=Object.keys(LIB).filter(k=>LIB[k].t===t);if(!ids.length)return '';return '<div class="pgrp"><span>'+l+'</span></div><div class="pg">'+ids.map(k=>{const a=LIB[k];return '<button data-k="'+esc(k)+'" class="'+(s&&k===s.k?'cur':used.includes(k)?'used':'')+'" style="background:'+col(a.c)+'">'+(a.img?img(a.img,a.i):ic(a.i))+'<span>'+esc(a.n)+'</span></button>'}).join('')+'</div>'}).join('');
 if(DISC.length)html+='<div class="pgrp"><span>Found on your PC · adds it to Loadout</span></div><div class="pg">'+DISC.map(d=>'<button data-d="'+esc(d.id)+'" style="background:#444441">'+ic('app')+'<span>'+esc(d.n)+'</span></button>').join('')+'</div>';
 html+='<div class="pgrp"><span>&nbsp;</span></div><button class="ghost" id="clearSlot">'+ic('trash')+'Clear this key</button>';
 $('pickLib').innerHTML=html;$('pick').classList.add('show')}
@@ -170,10 +183,16 @@ seg($('grd'),GRIDS.map(g=>[g,g.replace('x','×')]),LOOK.grid,v=>{LOOK.grid=v;upd
 seg($('sdp'),[['left','Left'],['right','Right'],['off','Hidden']],LOOK.side,v=>{LOOK.side=v;upd()});
 $('wdg').innerHTML=[['weather','Weather'],['wifi','Wi‑Fi'],['ip','Public IP / VPN'],['temp','Temps'],['wc','World clock'],['pomo','Pomodoro'],['np','Now playing']].map(([k,l])=>'<button class="tgl'+(LOOK.w[k]?' on':'')+'" data-w="'+k+'">'+l+'<b></b></button>').join('');
 $('tzs').innerHTML=[0,1,2].map(i=>'<label>Zone '+(i+1)+'<select data-z="'+i+'" aria-label="World clock zone '+(i+1)+'">'+TZ.map(([v,l])=>'<option value="'+v+'"'+(v===(LOOK.tz[i]||'')?' selected':'')+'>'+l+'</option>').join('')+'</select></label>').join('');
-$('krad').value=LOOK.kr;drawPset();send({t:'devices'})}
+$('krad').value=LOOK.kr;drawPset();drawScreen();send({t:'devices'})}
+function drawScreen(){$('sAwake').classList.toggle('on',LOOK.awake!==false);$('sNight').classList.toggle('on',LOOK.night!==false);
+ seg($('sDim'),[['0','Never'],['1','1 min'],['2','2 min'],['5','5 min'],['10','10 min']],String(LOOK.dim==null?2:LOOK.dim),v=>{LOOK.dim=+v;drawScreen();pushLayout()});
+ const wlOk='wakeLock' in navigator;$('sAwake').title=wlOk?'':'This browser cannot keep the screen on'}
+$('sAwake').addEventListener('click',()=>{LOOK.awake=!(LOOK.awake!==false);drawScreen();pushLayout();if(LOOK.awake)wake();else unwake();if(LOOK.awake&&!('wakeLock' in navigator))say('This browser can’t keep the screen on',true)});
+$('sNight').addEventListener('click',()=>{LOOK.night=!(LOOK.night!==false);drawScreen();pushLayout();idleTick()});
 function drawPset(){const c=(PO&&PO.cfg)||{focus:25,short:5,long:15,rounds:4,auto:false};
- const opt=(k,vals,lbl,unit)=>'<label>'+lbl+'<select data-p="'+k+'">'+vals.map(v=>'<option value="'+v+'"'+(v===+c[k]?' selected':'')+'>'+v+' '+unit+'</option>').join('')+'</select></label>';
- $('pset').innerHTML=opt('focus',[15,20,25,30,45,50,60,90],'Focus','min')+opt('short',[3,5,10,15],'Short','min')+opt('long',[10,15,20,30],'Long','min')+opt('rounds',[2,3,4,5,6],'Long after','rounds');
+ const opt=(k,vals,lbl,unit,fmtv)=>{if(!vals.includes(+c[k]))vals=vals.concat([+c[k]]).sort((a,b)=>a-b);return '<label>'+lbl+'<select data-p="'+k+'">'+vals.map(v=>'<option value="'+v+'"'+(v===+c[k]?' selected':'')+'>'+(fmtv?fmtv(v):v+' '+unit)+'</option>').join('')+'</select></label>'};
+ const fm=v=>v<60?v+' min':v%60?Math.floor(v/60)+' h '+(v%60)+' min':(v/60)+(v===60?' hr':' hrs');
+ $('pset').innerHTML=opt('focus',[25,30,60,120],'Focus','min',fm)+opt('short',[3,5,10,15],'Short','min')+opt('long',[10,15,20,30],'Long','min')+opt('rounds',[2,3,4,5,6],'Long after','rounds');
  $('pAuto').classList.toggle('on',!!c.auto)}
 function pCfg(){const c=Object.assign({},(PO&&PO.cfg)||{});$('pset').querySelectorAll('select').forEach(x=>c[x.dataset.p]=+x.value);c.auto=$('pAuto').classList.contains('on');return c}
 $('pset').addEventListener('change',()=>send({t:'pomo',cmd:'set',cfg:pCfg()}));
@@ -191,6 +210,7 @@ $('krad').addEventListener('input',e=>{LOOK.kr=+e.target.value;applyTheme();push
 function upd(){applyTheme();applyLayout();buildCust();pushLayout()}
 $('cz').addEventListener('click',()=>{if(ed)$('eb').click();buildCust();$('cust').classList.add('show')});
 $('custDone').addEventListener('click',()=>{$('cust').classList.remove('show');say('Settings saved on your PC')});
+$('evs').addEventListener('click',e=>{if(e.target.id==='evs'){closeEv();evK=null}});
 ['pick','cust'].forEach(id=>$(id).addEventListener('click',e=>{if(e.target.id===id)$(id).classList.remove('show')}));
 
 /* ---------------- widgets ---------------- */
@@ -198,6 +218,11 @@ const fmt=s=>{s=Math.max(0,Math.floor(+s||0));return s>=3600?Math.floor(s/3600)+
 function drawState(){const sys=ST.sys||{},net=ST.net||{},w=ST.weather;
 $('ct').textContent=sys.cpu_t!=null?sys.cpu_t+'°':'–';$('gt').textContent=sys.gpu_t!=null?sys.gpu_t+'°':'–';$('rm').textContent=sys.ram!=null?sys.ram+'%':'–';
 $('cb').style.width=Math.max(0,Math.min(100,+sys.cpu||0))+'%';
+$('dk').textContent=sys.disk!=null?(+sys.disk)+'%':'–';$('df').textContent=sys.disk_free!=null?(+sys.disk_free)+' GB':'–';
+$('dk').style.color=sys.disk>=90?'#F09595':'';
+const hasB=sys.bat!=null;$('btW').classList.toggle('off',!hasB);
+if(hasB){$('bt').textContent=(+sys.bat)+'%'+(sys.plug?' ⚡':'');$('bt').style.color=!sys.plug&&sys.bat<=20?'#F09595':'';
+ $('btW').title=sys.bat_left?Math.floor(sys.bat_left/3600)+'h '+Math.floor(sys.bat_left%3600/60)+'m left':''}
 $('ssid').textContent=net.ssid||'Network';$('sig').textContent=[net.signal,net.lat!=null?net.lat+' ms':null].filter(Boolean).join(' · ');
 $('pip').textContent=net.ip||'–';$('pcc').textContent=[net.cc,net.org].filter(Boolean).join(' · ');
 const vb=$('vb');vb.className='bdg '+(net.leak?'leak':net.vpn?'good':'bad');vb.innerHTML='<b></b>'+(net.leak?'Leak?':net.vpn?'VPN up':'No VPN');vb.title=net.vpn_if?'Tunnel: '+String(net.vpn_if):'';
@@ -205,10 +230,13 @@ $('netIco').innerHTML=ic(net.vpn?'shield':'wifi');$('netIco').style.color=net.le
 if(w){$('wIco').innerHTML=ic(w.icon);$('wT').textContent=w.t+'°';$('wL').textContent=w.label||''}
 $('cdot').className='cdot'+(ST.paused?' paused':'');
 np=ST.np;npAt=Date.now();drawNp();paintKeys()}
-function drawNp(){if(!np){$('ti').textContent='Nothing playing';$('ar').textContent='';$('art').innerHTML=ic('music');$('art').style.background='var(--track)';$('cu').textContent='0:00';$('du').textContent='0:00';$('pbar').style.width='0%';$('pl').innerHTML=ic('play');return}
+let artShown=null;
+function drawArt(k,fallback){const a=$('art');if(KEY16.test(k||'')){$('w-np').classList.add('hasart');if(artShown!==k){artShown=k;a.innerHTML='<img src="/art/'+k+'" alt="">';a.style.background='var(--track)'}return true}
+ $('w-np').classList.remove('hasart');artShown=null;a.innerHTML=fallback;return false}
+function drawNp(){if(!np){$('ti').textContent='Nothing playing';$('ar').textContent='';drawArt(null,ic('music'));$('art').style.background='var(--track)';$('cu').textContent='0:00';$('du').textContent='0:00';$('pbar').style.width='0%';$('pl').innerHTML=ic('play');return}
 const app=String(np.app||''),yt=/youtube|chrome|edge|firefox|safari/i.test(app);
 $('ti').textContent=np.title;$('ar').textContent=[np.artist,app].filter(Boolean).join(' · ');
-$('art').innerHTML=ic(yt?'tv':'music');$('art').style.background=yt?'#A32D2D':'#3B6D11';$('art').style.color=yt?'#F7C1C1':'#C0DD97';
+if(!drawArt(np.art,ic(yt?'tv':'music'))){$('art').style.background=yt?'#A32D2D':'#3B6D11';$('art').style.color=yt?'#F7C1C1':'#C0DD97'}
 const pos=np.playing?Math.min(np.dur||1e9,(+np.pos||0)+(Date.now()-npAt)/1000):(+np.pos||0);
 $('cu').textContent=fmt(pos);$('du').textContent=fmt(np.dur);$('pbar').style.width=(np.dur?Math.min(100,pos/np.dur*100):0).toFixed(1)+'%';$('pl').innerHTML=ic(np.playing?'pause':'play')}
 let srcI=0;
@@ -232,8 +260,8 @@ let PO=null,poAt=0,poEv=null;
 const poLeft=()=>!PO?0:PO.run?Math.max(0,(+PO.left||0)-(Date.now()-poAt)/1000):(+PO.left||0);
 function poDraw(){if(!PO||!PH[PO.phase])return;const left=poLeft(),tot=+PO.total||1,c=PH[PO.phase][1];
  document.documentElement.style.setProperty('--pc',c);
- const secs=Math.ceil(left),t=Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0');
- $('pTime').textContent=t;$('pChipT').textContent=t;
+ const secs=Math.ceil(left),t=fmt(secs),lg=secs>=3600;
+ $('pTime').textContent=t;$('pChipT').textContent=t;$('pTime').classList.toggle('long',lg);$('pChip').classList.toggle('long',lg);
  $('pLbl').textContent=PH[PO.phase][0]+(PO.phase==='focus'?' · '+(+PO.round)+' of '+(+PO.rounds):'')+(!PO.run&&left<tot-0.5?' · paused':'');
  $('pRing').style.strokeDashoffset=(94.25*(1-Math.min(1,left/tot))).toFixed(2);
  $('pGo').innerHTML=ic(PO.run?'pause':'play');
@@ -245,7 +273,7 @@ $('pChip').addEventListener('click',()=>poCmd(PO&&PO.run?'pause':'start'));
 $('pSkip').addEventListener('click',()=>{poCmd('skip');say('Skipped')});
 $('pReset').addEventListener('click',()=>{poCmd('reset');say('Pomodoro reset')});
 $('pSkip').innerHTML=ic('skipf');$('pReset').innerHTML=ic('reset');$('pGo').innerHTML=ic('play');
-function poDone(e){poEv=e;const brk=e.phase!=='focus',mins=+e.mins||0;
+function poDone(e){poEv=e;lastTouch=Date.now();hideDim();const brk=e.phase!=='focus',mins=+e.mins||0;
  $('pdSub').textContent=e.was==='focus'?'Focus '+(+e.done_round)+' of '+(+e.rounds)+' done':'Break over';
  $('pdTitle').textContent=brk?'Time for a '+mins+'-minute '+(e.phase==='long'?'long ':'')+'break':'Ready for focus '+(+e.round)+' of '+(+e.rounds)+'?';
  $('pdGo').textContent=e.auto?'OK':(brk?'Start break':'Start focus');
@@ -293,11 +321,11 @@ async function startPoll(){const run=++pollRun;let r;
 function netDown(){pollRun++;overlay(true,'Can’t reach your PC','Check that Loadout is running and shows “Running”, and that this phone is on the same Wi‑Fi. Retrying…');setTimeout(boot,backoff);backoff=Math.min(backoff*2,15000)}
 function retry(){overlay(true,'Reconnecting…','Your PC may be asleep, paused on an untrusted network, or Loadout is stopped.');setTimeout(boot,backoff);backoff=Math.min(backoff*2,15000)}
 function onMsg(d){switch(d.t){
- case 'hello':ME=d.device;$('buildInfo').textContent='Loadout build '+String(d.build||'dev');LIB=d.lib&&typeof d.lib==='object'?d.lib:{};DISC=Array.isArray(d.disc)?d.disc:[];PAGES=Array.isArray(d.pages)?d.pages:[];LOOK=d.look;ST.paused=!!d.paused;
+ case 'hello':ME=d.device;$('buildInfo').textContent='Loadout build '+String(d.build||'dev')+(d.upd&&d.upd.v?' · update '+String(d.upd.v).slice(0,32)+' ready on the PC':'');LIB=d.lib&&typeof d.lib==='object'?d.lib:{};DISC=Array.isArray(d.disc)?d.disc:[];PAGES=Array.isArray(d.pages)?d.pages:[];LOOK=d.look;ST.paused=!!d.paused;
   if(pendingAdd&&LIB[pendingAdd.id]){const sl=PAGES[pendingAdd.p].slots=PAGES[pendingAdd.p].slots||[];while(sl.length<=pendingAdd.s)sl.push(null);sl[pendingAdd.s]={k:pendingAdd.id,c:null};trim(sl);pendingAdd=null;pushLayout();say('App added')}
-  applyTheme();applyLayout();break;
- case 'layout':PAGES=Array.isArray(d.pages)?d.pages:PAGES;LOOK=d.look||LOOK;applyTheme();applyLayout();break;
- case 'state':ST=Object.assign(ST,{sys:d.sys,net:d.net,weather:d.weather,np:d.np,running:Array.isArray(d.running)?d.running:[],tog:d.tog||{},mac:d.mac||{},paused:!!d.paused});
+  applyTheme();applyLayout();wake();break;
+ case 'layout':PAGES=Array.isArray(d.pages)?d.pages:PAGES;LOOK=d.look||LOOK;applyTheme();applyLayout();if($('cust').classList.contains('show'))drawScreen();break;
+ case 'state':ST=Object.assign(ST,{sys:d.sys,net:d.net,weather:d.weather,np:d.np,running:Array.isArray(d.running)?d.running:[],tog:d.tog||{},mac:d.mac||{},paused:!!d.paused,mtg:d.mtg&&typeof d.mtg==='object'?d.mtg:null});
   if(d.pomo&&typeof d.pomo==='object'){const first=!PO;PO=d.pomo;poAt=Date.now();poDraw();if(first&&$('cust').classList.contains('show'))drawPset()}
   drawState();break;
  case 'pomo_done':poDone(d);break;
@@ -324,6 +352,29 @@ function poll(pid){let n=0;pollT=setInterval(async()=>{n++;let j;try{j=await (aw
 $('kp').addEventListener('click',e=>{const b=e.target.closest('button');if(b)keyIn(b.dataset.k)});
 addEventListener('keydown',e=>{if(!$('pair').classList.contains('show'))return;if(/^\d$/.test(e.key))keyIn(e.key);else if(e.key==='Backspace')keyIn('del')});
 function showPair(){pollRun++;CID=null;code='';drawCells();pmsg('The code changes every 60 seconds');overlay(false);$('pair').classList.add('show')}
+
+/* ---------------- keep awake + idle / night dim ---------------- */
+let WL=null,lastTouch=Date.now(),dimOn=false,shiftAt=0;
+async function wake(){if(!LOOK||LOOK.awake===false||WL||document.visibilityState!=='visible'||!('wakeLock' in navigator))return;
+ try{WL=await navigator.wakeLock.request('screen');WL.addEventListener('release',()=>{WL=null})}catch(e){WL=null}}
+function unwake(){const w=WL;WL=null;if(w)w.release().catch(()=>{})}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){lastTouch=Date.now();wake()}});
+addEventListener('pointerdown',()=>{lastTouch=Date.now();wake()},true);
+addEventListener('keydown',()=>{lastTouch=Date.now()},true);
+const isNight=()=>{const h=new Date().getHours();return h>=22||h<6};
+const busy=()=>!!document.querySelector('.sheet.show')||$('pair').classList.contains('show')||$('ovl').classList.contains('show')||$('pDone').classList.contains('show')||ed;
+function showDim(){dimOn=true;$('dimOv').classList.add('show');drawDim()}
+function hideDim(){if(!dimOn)return;dimOn=false;$('dimOv').classList.remove('show')}
+function drawDim(){const d=new Date();$('dClk').textContent=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
+ $('dDt').textContent=d.toLocaleDateString([],{weekday:'long',month:'short',day:'numeric'});
+ const act=PO&&PH[PO.phase]&&(PO.run||poLeft()<(+PO.total||0)-0.5);$('dPo').textContent=act?PH[PO.phase][0]+' · '+fmt(Math.ceil(poLeft())):'';
+ $('dNp').textContent=np&&np.playing?String(np.title||'').slice(0,80):'';
+ if(Date.now()-shiftAt>60000){shiftAt=Date.now();$('dBox').style.transform='translate('+(Math.round(Math.random()*24)-12)+'px,'+(Math.round(Math.random()*16)-8)+'px)'}}
+function idleTick(){if(!LOOK)return;const n=LOOK.night!==false&&isNight();document.body.classList.toggle('night',n);
+ const mins=+LOOK.dim||0;if(dimOn){drawDim();return}
+ if(mins&&!busy()&&Date.now()-lastTouch>mins*60000*(n?0.5:1))showDim()}
+setInterval(idleTick,1000);
+$('dimOv').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();lastTouch=Date.now();hideDim()});
 
 boot();
 }

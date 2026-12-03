@@ -7,6 +7,7 @@ import queue
 # security: only to open the config folder in the OS file manager
 import subprocess  # nosec B404
 import sys
+import threading
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, QUrl
@@ -15,7 +16,8 @@ from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, Q
                                QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QSystemTrayIcon,
                                QVBoxLayout, QWidget)
 
-from .server import Controller
+from . import updates
+from .server import VERSION, Controller
 
 ACCENT = "#EF9F27"
 
@@ -52,7 +54,8 @@ class Window(QMainWindow):
         self.pill = QLabel()
         self.pill.setStyleSheet("padding:3px 10px;border-radius:10px;font-weight:600")
         top.addWidget(title)
-        self.build = QLabel(f"build {ctl.status()['build']}")
+        st0 = ctl.status()
+        self.build = QLabel((f"v{st0['version']} · " if st0["version"] != "dev" else "") + f"build {st0['build']}")
         self.build.setStyleSheet("color:gray;font-size:11px")
         self.build.setTextInteractionFlags(Qt.TextSelectableByMouse)
         top.addWidget(self.build)
@@ -63,6 +66,28 @@ class Window(QMainWindow):
         self.err.setStyleSheet("color:#E24B4A")
         top.addWidget(self.err)
         outer.addLayout(top)
+
+        # -- update banner (hidden until a newer GitHub Release exists)
+        self.upd_row = QWidget()
+        ur = QHBoxLayout(self.upd_row)
+        ur.setContentsMargins(10, 6, 10, 6)
+        self.upd_row.setStyleSheet("background:#0F6E56;border-radius:8px;color:white")
+        self.upd_lbl = QLabel()
+        self.upd_lbl.setTextFormat(Qt.PlainText)
+        self.upd_btn = QPushButton("Download update")
+        self.upd_btn.clicked.connect(self._download_update)
+        self.upd_notes = QPushButton("What’s new")
+        self.upd_notes.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self._upd["page"])) if self._upd and
+                                       self._upd.get("page") else None)
+        ur.addWidget(self.upd_lbl, 1)
+        ur.addWidget(self.upd_notes)
+        ur.addWidget(self.upd_btn)
+        self.upd_row.hide()
+        outer.addWidget(self.upd_row)
+        self._upd: dict[str, Any] | None = None
+        self._upd_q: "queue.Queue[tuple[str, Any]]" = queue.Queue()
+        self._upd_told: set[str] = set()
+        self._upd_busy = False
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(22)
@@ -172,6 +197,72 @@ class Window(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(500)
+        self.upd_timer = QTimer(self)
+        self.upd_timer.timeout.connect(self._check_updates)
+        self.upd_timer.start(6 * 3600 * 1000)
+        QTimer.singleShot(8000, self._check_updates)
+
+    # ------------------------------------------------------------------ updates
+    def _check_updates(self) -> None:
+        cfg = self.ctl.store.snapshot()["updates"]
+        if not cfg["enabled"] or updates.parse_version(VERSION) is None:
+            return  # disabled, or running from source (update with git pull)
+
+        def work() -> None:
+            try:
+                self._upd_q.put(("check", updates.check(cfg["repo"], VERSION)))
+            except Exception as e:  # noqa: BLE001 - offline etc.: try again next cycle
+                self._upd_q.put(("check_err", str(e)))
+        threading.Thread(target=work, name="loadout-update", daemon=True).start()
+
+    def _download_update(self) -> None:
+        if not self._upd or self._upd_busy:
+            return
+        self._upd_busy = True
+        self.upd_btn.setEnabled(False)
+        self.upd_btn.setText("Downloading…")
+        info = dict(self._upd)
+
+        def work() -> None:
+            try:
+                self._upd_q.put(("done", str(updates.download(info))))
+            except Exception as e:  # noqa: BLE001
+                self._upd_q.put(("fail", str(e)[:200]))
+        threading.Thread(target=work, name="loadout-update-dl", daemon=True).start()
+
+    def _drain_updates(self) -> None:
+        while True:
+            try:
+                kind, val = self._upd_q.get_nowait()
+            except queue.Empty:
+                return
+            if kind == "check":
+                self._upd = val
+                self.ctl.set_update({"v": val["version"]} if val else None)
+                self.upd_row.setVisible(bool(val))
+                if val:
+                    self.upd_lbl.setText(f"Update available: {val['version']}  (you have v{VERSION})")
+                    if val["version"] not in self._upd_told and self.tray:
+                        self._upd_told.add(val["version"])
+                        self.tray.showMessage("Loadout update", f"{val['version']} is available.",
+                                              QSystemTrayIcon.Information, 6000)
+            elif kind == "done":
+                self._upd_busy = False
+                self.upd_btn.setText("Downloaded ✓")
+                folder = os.path.dirname(val)
+                QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+                box = QMessageBox(self)
+                box.setTextFormat(Qt.PlainText)
+                box.setWindowTitle("Update downloaded")
+                box.setText(f"Saved and verified (SHA-256 matches the release):\n{val}")
+                box.setInformativeText("Quit Loadout, unzip it and replace your current Loadout with the new one. "
+                                       "Your settings and paired phones are kept.")
+                box.show()
+            elif kind == "fail":
+                self._upd_busy = False
+                self.upd_btn.setEnabled(True)
+                self.upd_btn.setText("Download update")
+                QMessageBox.warning(self, "Update failed", val)
 
     def _h(self, t: str) -> QLabel:
         l = QLabel(t)
@@ -222,6 +313,7 @@ class Window(QMainWindow):
                 self.devs.addItem(it)
         self._drain_requests()
         self._drain_notices()
+        self._drain_updates()
 
     def _drain_notices(self) -> None:
         while True:
