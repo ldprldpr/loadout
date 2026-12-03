@@ -129,6 +129,7 @@ If the tunnel interface is up but the public IP is outside `expected_egress_cidr
 | Phone stuck on "Connecting…" | Update to the latest build: it switches to compatibility mode automatically. On iPhone, also check *Settings → General → About → Certificate Trust Settings → Loadout Local CA* is on |
 | "Can't reach your PC" | The PC window must say **Running**; the phone must be on the same Wi‑Fi (not mobile data or a guest network); Mac firewall → allow Loadout |
 | Works in Safari, not from the home screen | Home-screen apps need the certificate fully trusted (see above) and keep their own login, so pair once more inside it |
+| Media buttons do nothing (Mac) | Spotify/Music are now controlled directly (allow the "Loadout wants to control Spotify" prompt). Browsers/YouTube use media keys, which need **Accessibility**. After every update, remove Loadout from Accessibility (–) and add it again: the old grant no longer matches the new build |
 | Evidence/Screenshot key fails on Mac | System Settings → Privacy & Security → **Screen Recording** → enable Loadout, then restart it |
 | Mic key ignores Teams | Teams → Settings → Privacy → Manage API → Enable API, then press Mic during a meeting and click Allow in Teams |
 | Wrong address after connecting a VPN or second network | Loadout ignores VPN tunnels and stays on your trusted Wi‑Fi. Click **Stop → Start server** if you changed networks |

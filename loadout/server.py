@@ -720,8 +720,12 @@ class Controller:
             try:
                 await self.plat.media(cmd, src)
                 self.audit.event("media", device=dev["name"], cmd=cmd)
-            except Exception:  # noqa: BLE001
-                await self._send(ws, {"t": "toast", "m": "Media control failed", "warn": True})
+            except PermissionError as e:  # fixed text from the platform layer (e.g. Accessibility missing)
+                self.audit.event("media_failed", device=dev["name"], cmd=cmd, err="permission")
+                await self._send(ws, {"t": "toast", "m": str(e)[:160], "warn": True})
+            except Exception as e:  # noqa: BLE001
+                self.audit.event("media_failed", device=dev["name"], cmd=cmd, err=type(e).__name__)
+                await self._send(ws, {"t": "toast", "m": "Media control failed on the PC", "warn": True})
         elif t == "layout":
             try:
                 res = self.store.update_layout(d.get("pages"), d.get("look"))

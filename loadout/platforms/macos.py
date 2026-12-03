@@ -126,6 +126,33 @@ def _icon_sips(app: str, size: int) -> bytes | None:
             return fh.read(1_000_000)
 
 
+# Direct player control first (reliable, no synthetic key events). Fixed scripts chosen by (app, cmd).
+_PLAYER_AS: dict[tuple[str, str], str] = {}
+for _app in ("Spotify", "Music"):
+    for _cmd, _verb in (("play_pause", "playpause"), ("next", "next track"), ("previous", "previous track")):
+        _PLAYER_AS[(_app, _cmd)] = (f'if application "{_app}" is running then\n'
+                                    f' tell application "{_app}" to {_verb}\n return "ok"\nend if\nreturn "no"')
+_VOLUME_AS = {
+    "volume_up": "set v to output volume of (get volume settings)\nset volume output volume (v + 6)\n"
+                 "set volume output muted false",
+    "volume_down": "set v to output volume of (get volume settings)\nset volume output volume (v - 6)",
+    "mute": "set volume output muted (not (output muted of (get volume settings)))",
+}
+ACCESSIBILITY_MSG = ("Loadout needs Accessibility: System Settings → Privacy & Security → Accessibility. "
+                     "After an update, remove Loadout there (–) and add it again")
+
+
+def _can_post_events(prompt: bool = False) -> bool:
+    """Synthetic key events are silently dropped unless Loadout is trusted for Accessibility."""
+    try:
+        import ApplicationServices as AS  # type: ignore[import-not-found]
+        if prompt:
+            return bool(AS.AXIsProcessTrustedWithOptions({AS.kAXTrustedCheckOptionPrompt: True}))
+        return bool(AS.AXIsProcessTrusted())
+    except Exception:  # noqa: BLE001 - can't tell: try anyway
+        return True
+
+
 # NX_KEYTYPE_* codes for the hardware media keys (IOKit/hidsystem/ev_keymap.h)
 NX_KEYS = {"play_pause": 16, "next": 17, "previous": 18, "volume_up": 0, "volume_down": 1, "mute": 7}
 
@@ -176,6 +203,8 @@ class MacPlatform(Platform):
         self._last_input_vol = 75
         self._np_cache: tuple[float, dict[str, Any] | None] = (0.0, None)
         self._art = ArtTracker()
+        self._np_app = ""
+        self._ax_prompted = False
 
     def discover_apps(self) -> list[dict[str, str]]:
         roots = [Path("/Applications"), Path("/Applications/Utilities"), Path("/System/Applications"),
@@ -225,7 +254,30 @@ class MacPlatform(Platform):
     def media_key(self, cmd: str) -> None:
         if cmd not in NX_KEYS:
             raise ValueError("unknown media key")
+        if not _can_post_events():
+            if not self._ax_prompted:
+                self._ax_prompted = True
+                _on_main(lambda: _can_post_events(prompt=True))
+            raise PermissionError(ACCESSIBILITY_MSG)
         _on_main(lambda: _post_media_key(NX_KEYS[cmd]))
+
+    def _media_sync(self, cmd: str, source: str | None) -> None:
+        if cmd in _VOLUME_AS:  # system volume via Standard Additions: no permission needed
+            if run([OSASCRIPT, "-e", _VOLUME_AS[cmd]], timeout=4).returncode == 0:
+                return
+        app = source if source in ("Spotify", "Music") else self._np_app
+        for a in ([app] if app in ("Spotify", "Music") else []) + ["Spotify", "Music"]:
+            script = _PLAYER_AS.get((a, cmd))
+            if not script or (a != app and app):
+                continue  # only fall back to a player when we don't know what's playing
+            cp = run([OSASCRIPT, "-e", script], timeout=5)
+            if cp.returncode == 0 and cp.stdout.strip() == "ok":
+                return
+        self.media_key(cmd)  # browsers / other players: hardware media key
+
+    async def media(self, cmd: str, source: str | None = None) -> None:
+        import asyncio
+        await asyncio.to_thread(self._media_sync, {"toggle": "play_pause", "prev": "previous"}.get(cmd, cmd), source)
 
     def screenshot(self, directory: str, name: str | None = None) -> str:
         d = Path(expand(directory))
@@ -326,7 +378,9 @@ class MacPlatform(Platform):
 
     def _now_playing_sync(self) -> dict[str, Any] | None:
         d = self._jxa(False)
+        self._np_app = ""
         if d.get("title"):
+            self._np_app = str(d.get("app") or "")[:24]
             title, artist = str(d["title"])[:120], str(d.get("artist") or "")[:120]
             res = {"title": title, "artist": artist,
                    "app": str(d.get("app") or "Media")[:24], "pos": _num(d.get("pos")) or 0,
@@ -347,6 +401,7 @@ class MacPlatform(Platform):
             return None
         parts = out.split("\t")
         if len(parts) >= 5:
+            self._np_app = "Spotify"
             r = {"title": parts[0][:120], "artist": parts[1][:120], "app": "Spotify", "pos": _num(parts[2]) or 0,
                  "dur": _num(parts[3]) or 0, "playing": parts[4] == "playing", "sources": ["Spotify"]}
             if len(parts) >= 6 and parts[5].startswith("https://"):

@@ -92,7 +92,7 @@ let cur=0,ed=false,tgt=null,ws=null,tmo,backoff=1000,pendingAdd=null,np=null,npA
 const dims=()=>(LOOK?LOOK.grid:'5x2').split('x').map(Number);
 const count=()=>{const[c,r]=dims();return c*r};
 const tst=$('toast');
-function say(m,warn){tst.textContent=String(m||'');tst.classList.toggle('warn',!!warn);tst.classList.add('show');clearTimeout(tmo);tmo=setTimeout(()=>tst.classList.remove('show'),warn?3500:2200);try{navigator.vibrate&&navigator.vibrate(warn?[20,60,20]:12)}catch(e){}}
+function say(m,warn){tst.textContent=String(m||'');tst.classList.toggle('warn',!!warn);tst.classList.add('show');clearTimeout(tmo);tmo=setTimeout(()=>tst.classList.remove('show'),warn?(String(m).length>60?7000:3500):2200);try{navigator.vibrate&&navigator.vibrate(warn?[20,60,20]:12)}catch(e){}}
 let MODE='ws',CID=null,pollRun=0;
 try{if(localStorage.getItem('loadout-mode')==='poll')MODE='poll'}catch(e){}
 const send=o=>{if(MODE==='poll'){if(CID)api('POST','/api/msg/'+encodeURIComponent(CID),o).catch(()=>{});return}if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))};

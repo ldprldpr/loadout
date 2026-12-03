@@ -242,3 +242,4 @@ textarea{font-family:inherit;-webkit-user-select:text;user-select:text}
 .dhint{font-size:11px;margin-top:6px;opacity:.6}
 body.night .app{filter:brightness(.72)}
 @media (prefers-reduced-motion:reduce){.dbox{transition:none}}
+.toast.warn{white-space:normal;border-radius:14px;text-align:center;max-width:min(560px,92vw)}

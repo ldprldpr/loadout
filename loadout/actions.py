@@ -51,6 +51,9 @@ class Executor:
                 msg = await self._run(aid, a, cfg, device, note)
             except ActionError:
                 raise
+            except PermissionError as e:  # platform-provided fix-it text (no paths or secrets)
+                self.audit.event("press_failed", device=device, action=aid, err="permission")
+                raise ActionError(str(e)[:160]) from e
             except Exception as e:  # noqa: BLE001 - never leak tracebacks to the phone
                 self.audit.event("press_failed", device=device, action=aid, err=type(e).__name__)
                 raise ActionError(f"{a['name']} failed on the PC") from e
