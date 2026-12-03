@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import ipaddress
 import json
 import queue
@@ -28,7 +29,7 @@ from .audit import Audit
 from .config import ConfigError, ConfigStore, app_dir
 from .platforms import get_platform
 from .platforms.base import Platform
-from .security import (DeviceStore, Pairing, TLS, TokenBucket, allowed_hosts, allowed_origins, primary_lan_ip,
+from .security import (DeviceStore, Pairing, TLS, TokenBucket, allowed_hosts, allowed_origins, choose_lan_ip,
                        subnet_of)
 from .telemetry import Telemetry
 
@@ -67,6 +68,30 @@ def web_dir() -> Path:
 
 def _kind(t: str) -> str:
     return {"app": "app", "toggle": "toggle", "macro": "macro"}.get(t, "act")
+
+
+class PollClient:
+    """HTTP long-poll stand-in for a WebSocket (used when a phone's browser refuses wss, e.g. iOS with a
+    self-made certificate). Same auth, origin checks, rate limits, per-device cap and revocation."""
+
+    def __init__(self) -> None:
+        self.id = secrets.token_urlsafe(18)
+        self.q: asyncio.Queue[str] = asyncio.Queue(maxsize=200)
+        self.closed = False
+        self.seen = time.monotonic()
+
+    async def send_str(self, data: str) -> None:
+        if self.closed:
+            return
+        if self.q.full():  # drop oldest; state is re-sent every 2 s anyway
+            try:
+                self.q.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        self.q.put_nowait(data)
+
+    async def close(self, code: int = 1000, message: bytes = b"") -> None:
+        self.closed = True
 
 
 class Controller:
@@ -203,7 +228,10 @@ class Controller:
                 await self._start_site()
 
     def _lan_ip(self) -> str | None:
-        return self._bind_override or primary_lan_ip()
+        if self._bind_override:
+            return self._bind_override
+        tn = self.store.snapshot()["server"]["trusted_networks"]["subnets"]
+        return choose_lan_ip(self.ip, tn)
 
     def _load_static(self) -> None:
         d = web_dir()
@@ -284,6 +312,10 @@ class Controller:
         last = 0.0
         while True:
             await asyncio.sleep(0.15)
+            now = time.monotonic()
+            for c in [c for c in self._sockets if isinstance(c, PollClient) and now - c.seen > 45]:
+                c.closed = True
+                self._sockets.pop(c, None)
             if self._dirty or time.monotonic() - last > 2:
                 self._dirty = False
                 last = time.monotonic()
@@ -366,6 +398,9 @@ class Controller:
         app.router.add_post("/api/pair", self.h_pair)
         app.router.add_get("/api/pair/{pid}", self.h_pair_poll)
         app.router.add_post("/api/logout", self.h_logout)
+        app.router.add_post("/api/poll/start", self.h_poll_start)
+        app.router.add_get("/api/poll/{cid}", self.h_poll)
+        app.router.add_post("/api/msg/{cid}", self.h_msg)
         for route in STATIC:
             app.router.add_get(route, self.h_static)
         return app
@@ -508,6 +543,76 @@ class Controller:
             self._sockets.pop(ws, None)
             self.audit.event("ws_disconnect", device=dev["name"])
         return ws
+
+    # ------------------------------------------------------------ HTTP fallback transport
+    def _poll_auth(self, request: web.Request, need_origin: bool) -> dict[str, Any]:
+        if not self._xhr_ok(request) or (need_origin and not self._origin_ok(request)):
+            raise web.HTTPForbidden()
+        dev = self._device(request)
+        if not dev:
+            raise web.HTTPUnauthorized()
+        return dev
+
+    def _poll_client(self, request: web.Request, dev: dict[str, Any]) -> tuple[PollClient, dict[str, Any]]:
+        cid = request.match_info["cid"][:40]
+        for c, meta in self._sockets.items():
+            if isinstance(c, PollClient) and hmac.compare_digest(c.id, cid) and meta["dev"]["id"] == dev["id"]:
+                return c, meta
+        raise web.HTTPGone()  # expired: the phone starts a new session
+
+    async def h_poll_start(self, request: web.Request) -> web.Response:
+        dev = self._poll_auth(request, need_origin=True)
+        if sum(1 for m in self._sockets.values() if m["dev"]["id"] == dev["id"]) >= MAX_SOCKETS_PER_DEVICE:
+            # replace this device's oldest poll session instead of refusing (phones reload often)
+            olds = [c for c, m in self._sockets.items() if isinstance(c, PollClient) and m["dev"]["id"] == dev["id"]]
+            if not olds:
+                raise web.HTTPTooManyRequests()
+            oldest = min(olds, key=lambda c: c.seen)
+            oldest.closed = True
+            self._sockets.pop(oldest, None)
+        pc = PollClient()
+        ip = request.remote or "?"
+        self._sockets[pc] = {"dev": dev, "ip": ip, "all": TokenBucket(10, 20), "press": TokenBucket(4, 8)}  # type: ignore[index]
+        self.devices.touch(dev["id"], ip)
+        self.audit.event("poll_connect", device=dev["name"], ip=ip)
+        await self._send(pc, self._hello(dev))  # type: ignore[arg-type]
+        await self._send(pc, self._state_msg())  # type: ignore[arg-type]
+        return web.json_response({"cid": pc.id})
+
+    async def h_poll(self, request: web.Request) -> web.Response:
+        dev = self._poll_auth(request, need_origin=False)
+        pc, _ = self._poll_client(request, dev)
+        pc.seen = time.monotonic()
+        msgs: list[Any] = []
+        try:
+            first = await asyncio.wait_for(pc.q.get(), timeout=15)
+            msgs.append(json.loads(first))
+            while not pc.q.empty() and len(msgs) < 50:
+                msgs.append(json.loads(pc.q.get_nowait()))
+        except asyncio.TimeoutError:
+            pass
+        if pc.closed:
+            return web.json_response({"msgs": msgs, "closed": True})
+        return web.json_response({"msgs": msgs})
+
+    async def h_msg(self, request: web.Request) -> web.Response:
+        dev = self._poll_auth(request, need_origin=True)
+        pc, meta = self._poll_client(request, dev)
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType()
+        pc.seen = time.monotonic()
+        if not meta["all"].take():
+            await self._send(pc, {"t": "err", "m": "Slow down"})  # type: ignore[arg-type]
+            return web.json_response({"ok": False})
+        try:
+            data = json.loads(await request.text())
+            if not isinstance(data, dict):
+                raise ValueError
+        except (ValueError, RecursionError):
+            await self._send(pc, {"t": "err", "m": "Bad message"})  # type: ignore[arg-type]
+            return web.json_response({"ok": False})
+        await self._on_msg(pc, meta, data)  # type: ignore[arg-type]
+        return web.json_response({"ok": True})
 
     async def _on_msg(self, ws: web.WebSocketResponse, meta: dict[str, Any], d: dict[str, Any]) -> None:
         t = d.get("t")

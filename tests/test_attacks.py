@@ -519,3 +519,112 @@ def test_deeply_nested_json_does_not_kill_session(server):
             await recv_until(ws, lambda d: d.get("t") == "pong")
             await ws.close()
     run(go())
+
+
+# ------------------------------------------------------------ HTTP fallback transport (iOS wss workaround)
+
+async def _poll_start(server, s, tok, org=None, xhr=True):
+    h = {"Cookie": f"__Host-loadout={tok}", "Origin": org or origin(server)}
+    if xhr:
+        h["X-Loadout"] = "1"
+    return await s.post(base(server) + "/api/poll/start", headers=h, ssl=ssl_ctx(server))
+
+
+async def _poll(server, s, tok, cid):
+    r = await s.get(base(server) + f"/api/poll/{cid}", headers={"Cookie": f"__Host-loadout={tok}", "X-Loadout": "1"},
+                    ssl=ssl_ctx(server))
+    return r.status, (await r.json() if r.status == 200 else None)
+
+
+def test_poll_requires_auth_header_and_origin(server):
+    async def go():
+        async with aiohttp.ClientSession() as s:
+            tok = await pair(server, s)
+            assert (await _poll_start(server, s, "A" * 43)).status == 401
+            assert (await _poll_start(server, s, tok, xhr=False)).status == 403
+            assert (await _poll_start(server, s, tok, org="https://evil.com")).status == 403
+            r = await _poll_start(server, s, tok)
+            assert r.status == 200
+    run(go())
+
+
+def test_poll_session_works_end_to_end(server):
+    async def go():
+        async with aiohttp.ClientSession() as s:
+            tok = await pair(server, s)
+            cid = (await (await _poll_start(server, s, tok)).json())["cid"]
+            st, j = await _poll(server, s, tok, cid)
+            kinds = [m["t"] for m in j["msgs"]]
+            assert st == 200 and "hello" in kinds and "state" in kinds
+            blob = json.dumps(j)
+            assert "/bin/echo" not in blob and '"path"' not in blob
+            r = await s.post(base(server) + f"/api/msg/{cid}", json={"t": "press", "id": "browser"},
+                             headers={"Cookie": f"__Host-loadout={tok}", "X-Loadout": "1", "Origin": origin(server)},
+                             ssl=ssl_ctx(server))
+            assert r.status == 200
+            for _ in range(20):
+                if any(c[0] == "url" for c in server.fake.calls):
+                    break
+                await asyncio.sleep(0.1)
+            assert any(c[0] == "url" for c in server.fake.calls)
+    run(go())
+
+
+def test_poll_msg_csrf_and_shell_still_blocked(server):
+    async def go():
+        async with aiohttp.ClientSession() as s:
+            tok = await pair(server, s)
+            cid = (await (await _poll_start(server, s, tok)).json())["cid"]
+            h = {"Cookie": f"__Host-loadout={tok}", "X-Loadout": "1"}
+            r = await s.post(base(server) + f"/api/msg/{cid}", json={"t": "press", "id": "browser"},
+                             headers={**h, "Origin": "https://evil.com"}, ssl=ssl_ctx(server))
+            assert r.status == 403
+            r = await s.post(base(server) + f"/api/msg/{cid}", data='{"t":"press","id":"browser"}',
+                             headers={**h, "Origin": origin(server), "Content-Type": "text/plain"}, ssl=ssl_ctx(server))
+            assert r.status == 415
+            await s.post(base(server) + f"/api/msg/{cid}", json={"t": "press", "id": "danger"},
+                         headers={**h, "Origin": origin(server)}, ssl=ssl_ctx(server))
+            await asyncio.sleep(0.3)
+            st, j = await _poll(server, s, tok, cid)
+            assert any(m.get("t") == "toast" and "turned off" in m.get("m", "") for m in j["msgs"])
+            assert not any(c[0] == "url" for c in server.fake.calls)
+    run(go())
+
+
+def test_poll_session_bound_to_device(server):
+    async def go():
+        async with aiohttp.ClientSession() as s1, aiohttp.ClientSession() as s2:
+            tok1 = await pair(server, s1)
+            tok2 = await pair(server, s2)
+            cid1 = (await (await _poll_start(server, s1, tok1)).json())["cid"]
+            st, _ = await _poll(server, s2, tok2, cid1)  # other device using a stolen/guessed cid
+            assert st == 410
+            st, _ = await _poll(server, s2, tok2, "x" * 24)
+            assert st == 410
+    run(go())
+
+
+def test_poll_revocation_is_immediate(server):
+    async def go():
+        async with aiohttp.ClientSession() as s:
+            tok = await pair(server, s)
+            cid = (await (await _poll_start(server, s, tok)).json())["cid"]
+            await _poll(server, s, tok, cid)
+            did = server.devices.public_list()[-1]["id"]
+            server.revoke(did)
+            await asyncio.sleep(0.3)
+            st, _ = await _poll(server, s, tok, cid)
+            assert st == 401
+    run(go())
+
+
+def test_poll_sessions_capped_per_device(server):
+    async def go():
+        async with aiohttp.ClientSession() as s:
+            tok = await pair(server, s)
+            cids = [(await (await _poll_start(server, s, tok)).json())["cid"] for _ in range(5)]
+            mine = [c for c, m in server._sockets.items() if m["dev"]["name"] == "Test phone"]
+            assert len(mine) <= 3
+            st, _ = await _poll(server, s, tok, cids[0])  # oldest was replaced
+            assert st == 410
+    run(go())

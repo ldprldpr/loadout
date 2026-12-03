@@ -108,12 +108,21 @@ If the tunnel interface is up but the public IP is outside `expected_egress_cidr
 - Closing the window keeps Loadout in the tray or menu bar. **Quit** is in the tray menu.
 - `audit.log` in the config folder records pairings, key presses and revocations. It never records tokens.
 
-## 5. Security
+## 5. Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Phone stuck on "Connecting…" | Update to the latest build: it switches to compatibility mode automatically. On iPhone, also check *Settings → General → About → Certificate Trust Settings → Loadout Local CA* is on |
+| "Can't reach your PC" | The PC window must say **Running**; the phone must be on the same Wi‑Fi (not mobile data or a guest network); Mac firewall → allow Loadout |
+| Works in Safari, not from the home screen | Home-screen apps need the certificate fully trusted (see above) and keep their own login, so pair once more inside it |
+| Wrong address after connecting a VPN or second network | Loadout ignores VPN tunnels and stays on your trusted Wi‑Fi. Click **Stop → Start server** if you changed networks |
+
+## 6. Security
 
 See [`SECURITY_REVIEW.md`](SECURITY_REVIEW.md) for the threat model, findings and verified controls. To re-run the checks:
 
 ```bash
 pip install --require-hashes --no-deps -r requirements/linux-dev.txt   # or requirements/lock.txt + pytest
-python -m pytest -q tests          # 71 live attack/regression tests
+python -m pytest -q tests          # 82 live attack/regression tests
 bandit -q -r loadout -ll
 ```

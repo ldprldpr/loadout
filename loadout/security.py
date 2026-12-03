@@ -51,6 +51,60 @@ def primary_lan_ip() -> str | None:
     return ip if any(addr in n for n in PRIVATE_NETS) else None
 
 
+TUNNEL_PREFIXES = ("utun", "tun", "tap", "wg", "ppp", "ipsec", "gif", "stf", "bridge", "vmnet", "vboxnet",
+                   "docker", "veth", "llw", "awdl", "anpi", "zt", "tailscale", "nordlynx", "proton")
+
+
+def lan_candidates() -> list[str]:
+    """Private IPv4 addresses on physical, up interfaces (Wi-Fi/Ethernet first). Tunnels/VPNs excluded."""
+    try:
+        import psutil
+        stats = psutil.net_if_stats()
+        addrs = psutil.net_if_addrs()
+    except Exception:  # noqa: BLE001
+        return []
+    out: list[tuple[int, str]] = []
+    for name, entries in addrs.items():
+        low = name.lower()
+        st = stats.get(name)
+        if not st or not st.isup or low.startswith(TUNNEL_PREFIXES) or "vpn" in low or "virtual" in low:
+            continue
+        for a in entries:
+            if a.family != socket.AF_INET:
+                continue
+            try:
+                ip = ipaddress.ip_address(a.address)
+            except ValueError:
+                continue
+            if any(ip in n for n in PRIVATE_NETS) and not ip.is_loopback:
+                rank = 0 if low in ("en0", "wi-fi", "wlan0", "wifi") or "wi-fi" in low or "wlan" in low else \
+                    1 if low.startswith(("en", "eth", "ethernet")) else 2
+                out.append((rank, str(ip)))
+    return [ip for _, ip in sorted(out)]
+
+
+def choose_lan_ip(current: str | None, trusted_subnets: list[str]) -> str | None:
+    """Stable choice: keep the current address while it's still valid; prefer trusted subnets; never a tunnel."""
+    cands = lan_candidates()
+    if not cands:
+        r = primary_lan_ip()
+        return r
+    nets = []
+    for s_ in trusted_subnets:
+        try:
+            nets.append(ipaddress.ip_network(s_))
+        except ValueError:
+            continue
+    in_trusted = [c for c in cands if any(ipaddress.ip_address(c) in n for n in nets)]
+    pool = in_trusted or cands
+    if current in pool:
+        return current  # sticky: don't hop between interfaces
+    default = primary_lan_ip()
+    if default in pool:
+        return default
+    return pool[0]
+
+
 def subnet_of(ip: str) -> str | None:
     """/24 fallback if the real mask is unknown; psutil gives the real one when available."""
     try:
@@ -145,13 +199,14 @@ class TLS:
                 dns = set(san.get_values_for_type(x509.DNSName))
             except x509.ExtensionNotFound:
                 ips, dns = set(), set()
-            if (ip in ips and host in dns and crt.issuer == ca_crt.subject
+            cn = crt.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+            if (ip in ips and host in dns and crt.issuer == ca_crt.subject and cn and cn[0].value == host
                     and crt.not_valid_after_utc > utcnow() + dt.timedelta(days=30)):
                 return
         key = ec.generate_private_key(ec.SECP256R1())
         now = utcnow()
         crt = (x509.CertificateBuilder()
-               .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, ip)]))
+               .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host)]))
                .issuer_name(ca_crt.subject).public_key(key.public_key())
                .serial_number(x509.random_serial_number())
                .not_valid_before(now - dt.timedelta(minutes=5))

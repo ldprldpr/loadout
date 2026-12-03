@@ -87,7 +87,9 @@ const dims=()=>(LOOK?LOOK.grid:'5x2').split('x').map(Number);
 const count=()=>{const[c,r]=dims();return c*r};
 const tst=$('toast');
 function say(m,warn){tst.textContent=String(m||'');tst.classList.toggle('warn',!!warn);tst.classList.add('show');clearTimeout(tmo);tmo=setTimeout(()=>tst.classList.remove('show'),warn?3500:2200);try{navigator.vibrate&&navigator.vibrate(warn?[20,60,20]:12)}catch(e){}}
-const send=o=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))};
+let MODE='ws',CID=null,pollRun=0;
+try{if(localStorage.getItem('loadout-mode')==='poll')MODE='poll'}catch(e){}
+const send=o=>{if(MODE==='poll'){if(CID)api('POST','/api/msg/'+encodeURIComponent(CID),o).catch(()=>{});return}if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))};
 let layoutT;function pushLayout(){clearTimeout(layoutT);layoutT=setTimeout(()=>send({t:'layout',pages:PAGES,look:LOOK}),250)}
 
 /* ---------------- look ---------------- */
@@ -168,7 +170,7 @@ $('wdg').innerHTML=[['weather','Weather'],['wifi','Wi‑Fi'],['ip','Public IP / 
 $('tzs').innerHTML=[0,1,2].map(i=>'<label>Zone '+(i+1)+'<select data-z="'+i+'" aria-label="World clock zone '+(i+1)+'">'+TZ.map(([v,l])=>'<option value="'+v+'"'+(v===(LOOK.tz[i]||'')?' selected':'')+'>'+l+'</option>').join('')+'</select></label>').join('');
 $('krad').value=LOOK.kr;send({t:'devices'})}
 function drawDevs(list){$('devs').innerHTML=(list||[]).map(d=>'<div class="row"><span style="display:flex;color:var(--mu)">'+ic('phone')+'</span><span style="flex:1;min-width:0"><span class="v">'+esc(d.name)+'</span> <span class="mu">· '+(d.me?'this phone':'seen '+esc(String(d.seen).replace('T',' ').slice(0,16)))+'</span></span>'+(d.me?'<button class="sm red" id="unpair">Unpair</button>':'')+'</div>').join('')}
-$('devs').addEventListener('click',e=>{if(e.target.closest('#unpair'))api('POST','/api/logout').then(()=>{try{ws&&ws.close()}catch(x){}showPair();say('This phone was unpaired')})});
+$('devs').addEventListener('click',e=>{if(e.target.closest('#unpair'))api('POST','/api/logout').then(()=>{pollRun++;CID=null;try{ws&&ws.close()}catch(x){}showPair();say('This phone was unpaired')})});
 $('pgl').addEventListener('input',e=>{const t=e.target;if(t.dataset.pi===undefined)return;PAGES[+t.dataset.pi].n=t.value.trim().slice(0,14)||'Page '+(+t.dataset.pi+1);buildTabs();pushLayout()});
 $('pgl').addEventListener('click',e=>{const d=e.target.closest('[data-del]');if(d){const i=+d.dataset.del,nm=PAGES[i].n;PAGES.splice(i,1);if(cur>=PAGES.length)cur=PAGES.length-1;upd();say('Page "'+nm+'" deleted');return}
 if(e.target.closest('#addPg')){PAGES.push({n:'Page '+(PAGES.length+1),slots:[]});upd();cur=PAGES.length-1;requestAnimationFrame(()=>goPage(cur));say('Page added · tap Edit to fill it')}});
@@ -219,13 +221,34 @@ setInterval(tick,1000);tick();
 function api(method,path,body){return fetch(path,{method,credentials:'same-origin',cache:'no-store',headers:Object.assign({'X-Loadout':'1'},body?{'Content-Type':'application/json'}:{}),body:body?JSON.stringify(body):undefined})}
 function overlay(on,t,s){$('ovl').classList.toggle('show',!!on);if(t)$('ovlT').textContent=t;$('ovlS').textContent=s||''}
 async function boot(){overlay(true,'Connecting to your PC…');
- try{const r=await api('GET','/api/session');const j=await r.json();$('fp').textContent='Certificate fingerprint (compare with the PC window): '+String(j.fp||'');if(!j.paired){overlay(false);showPair();return}}
+ try{const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),8000);const r=await fetch('/api/session',{credentials:'same-origin',cache:'no-store',headers:{'X-Loadout':'1'},signal:ctl.signal});clearTimeout(to);const j=await r.json();$('fp').textContent='Certificate fingerprint (compare with the PC window): '+String(j.fp||'');if(!j.paired){overlay(false);showPair();return}}
  catch(e){overlay(true,'Can’t reach your PC','Check that Loadout is running and you are on the same Wi‑Fi. Retrying…');setTimeout(boot,4000);return}
  connect()}
-function connect(){try{ws=new WebSocket('wss://'+location.host+'/ws')}catch(e){retry();return}
- ws.onopen=()=>{backoff=1000;overlay(false)};
+/* Live connection: WebSocket first; if the browser refuses it (iOS Safari often does with a self-made
+   certificate) fall back to HTTPS polling, which uses the same cookie, origin checks and rate limits. */
+let wsFails=0;
+function connect(){if(MODE==='poll'){startPoll();return}
+ let opened=false,t;
+ try{ws=new WebSocket('wss://'+location.host+'/ws')}catch(e){wsFail();return}
+ t=setTimeout(()=>{if(!opened){try{ws.onclose=null;ws.close()}catch(e){}ws=null;wsFail()}},5000);
+ ws.onopen=()=>{opened=true;clearTimeout(t);backoff=1000;wsFails=0;overlay(false)};
  ws.onmessage=ev=>{let d;try{d=JSON.parse(ev.data)}catch(e){return}if(!d||typeof d!=='object')return;onMsg(d)};
- ws.onclose=ev=>{ws=null;if(ev.code===4001){showPair();say('This phone was unpaired on the PC',true);return}retry()}}
+ ws.onclose=ev=>{clearTimeout(t);ws=null;if(ev.code===4001){showPair();say('This phone was unpaired on the PC',true);return}
+  if(!opened){wsFail();return}retry()}}
+function wsFail(){wsFails++;MODE='poll';try{localStorage.setItem('loadout-mode','poll')}catch(e){}overlay(true,'Connecting to your PC…','Using compatibility mode');startPoll()}
+async function startPoll(){const run=++pollRun;let r;
+ try{r=await api('POST','/api/poll/start')}catch(e){netDown();return}
+ if(r.status===401){showPair();return}
+ if(!r.ok){overlay(true,'Your PC refused the connection','Status '+r.status+'. Try again in a moment.');setTimeout(()=>{if(run===pollRun)startPoll()},4000);return}
+ CID=(await r.json()).cid;backoff=1000;overlay(false);
+ while(run===pollRun){let res;
+  try{res=await api('GET','/api/poll/'+encodeURIComponent(CID))}catch(e){netDown();return}
+  if(res.status===401){showPair();say('This phone was unpaired on the PC',true);return}
+  if(res.status===410){if(run===pollRun)startPoll();return}
+  if(!res.ok){await new Promise(z=>setTimeout(z,2000));continue}
+  const j=await res.json();(j.msgs||[]).forEach(m=>{if(m&&typeof m==='object')onMsg(m)});
+  if(j.closed){if(run===pollRun)setTimeout(startPoll,1000);return}}}
+function netDown(){pollRun++;overlay(true,'Can’t reach your PC','Check that Loadout is running and shows “Running”, and that this phone is on the same Wi‑Fi. Retrying…');setTimeout(boot,backoff);backoff=Math.min(backoff*2,15000)}
 function retry(){overlay(true,'Reconnecting…','Your PC may be asleep, paused on an untrusted network, or Loadout is stopped.');setTimeout(boot,backoff);backoff=Math.min(backoff*2,15000)}
 function onMsg(d){switch(d.t){
  case 'hello':ME=d.device;LIB=d.lib&&typeof d.lib==='object'?d.lib:{};DISC=Array.isArray(d.disc)?d.disc:[];PAGES=Array.isArray(d.pages)?d.pages:[];LOOK=d.look;ST.paused=!!d.paused;
@@ -236,7 +259,7 @@ function onMsg(d){switch(d.t){
  case 'toast':say(d.m,d.warn);break;
  case 'err':say(d.m,true);break;
  case 'devices':drawDevs(d.list);break;
- case 'revoked':showPair();say('This phone was unpaired on the PC',true);break}}
+ case 'revoked':pollRun++;CID=null;showPair();say('This phone was unpaired on the PC',true);break}}
 
 /* ---------------- pairing ---------------- */
 let code='',pollT=null;
@@ -255,7 +278,7 @@ function poll(pid){let n=0;pollT=setInterval(async()=>{n++;let j;try{j=await (aw
  else if(j.state==='denied'||j.state==='expired'||n>90){clearInterval(pollT);pollT=null;pmsg(j.state==='denied'?'Declined on the PC':'Request expired · try again',true)}},1000)}
 $('kp').addEventListener('click',e=>{const b=e.target.closest('button');if(b)keyIn(b.dataset.k)});
 addEventListener('keydown',e=>{if(!$('pair').classList.contains('show'))return;if(/^\d$/.test(e.key))keyIn(e.key);else if(e.key==='Backspace')keyIn('del')});
-function showPair(){code='';drawCells();pmsg('The code changes every 60 seconds');overlay(false);$('pair').classList.add('show')}
+function showPair(){pollRun++;CID=null;code='';drawCells();pmsg('The code changes every 60 seconds');overlay(false);$('pair').classList.add('show')}
 
 boot();
 }
