@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import getpass
+import ipaddress
 import os
 import socket
 import re
@@ -58,6 +59,9 @@ VPN_PREFIXES = ("utun", "tun", "tap", "wg", "ppp", "ipsec", "nordlynx", "proton"
 VPN_WORDS = ("vpn", "wireguard", "openvpn", "wintun", "tap-windows", "viscosity", "fortinet", "forticlient",
              "globalprotect", "pangp", "anyconnect", "cisco")
 VPN_IGNORE = ("tailscale",)  # mesh networking; doesn't carry internet traffic by default
+# Tunnel addresses that are NOT a VPN: 198.18.0.0/15 is used internally by proxy/filter apps (fake-IP),
+# 100.64.0.0/10 by Tailscale-style overlays.
+NOT_VPN_NETS = (ipaddress.ip_network("198.18.0.0/15"), ipaddress.ip_network("100.64.0.0/10"))
 
 _PING_RE = re.compile(r"[=<]\s*(\d+(?:[.,]\d+)?)\s*ms", re.I)
 
@@ -192,8 +196,14 @@ class Platform:
             if not (low.startswith(VPN_PREFIXES) or any(w in low for w in VPN_WORDS)):
                 continue
             for a in addrs.get(name, []):
-                if a.family == socket.AF_INET and not a.address.startswith(("127.", "169.254.")):
-                    return True, name
+                if a.family != socket.AF_INET or a.address.startswith(("127.", "169.254.")):
+                    continue
+                try:
+                    if any(ipaddress.ip_address(a.address) in n for n in NOT_VPN_NETS):
+                        continue
+                except ValueError:
+                    continue
+                return True, name
         return False, None
 
     # ---- telemetry ------------------------------------------------------------

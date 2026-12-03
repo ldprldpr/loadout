@@ -33,6 +33,11 @@ from .security import (DeviceStore, Pairing, TLS, TokenBucket, allowed_hosts, al
                        subnet_of)
 from .telemetry import Telemetry
 
+try:
+    from ._build import BUILD, DATE
+except ImportError:  # pragma: no cover
+    BUILD, DATE = "dev", ""
+
 COOKIE = "__Host-loadout"
 MAX_WS_MSG = 32 * 1024
 MAX_SOCKETS_PER_DEVICE = 3
@@ -205,7 +210,7 @@ class Controller:
             "pending": [{"id": p.id, "name": p.name, "ip": p.ip} for p in self.pairing.waiting()],
             "devices": self.devices.public_list(), "connected": len(self._sockets),
             "fingerprint": self.tls.ca_fingerprint(), "config_error": self.store.error,
-            "dir": str(self.dir),
+            "dir": str(self.dir), "build": f"{BUILD} {DATE}".strip(),
         }
 
     # ================================================================== loop side
@@ -348,7 +353,8 @@ class Controller:
         if cfg["server"]["allow_phone_add_discovered_apps"]:
             disc = [{"id": k, "n": v["name"][:24]} for k, v in self._discovered.items() if k not in cfg["actions"]]
         return {"t": "hello", "device": {"id": dev["id"], "name": dev["name"]}, "lib": self._library(cfg),
-                "disc": disc[:400], "pages": cfg["pages"], "look": cfg["look"], "paused": self.paused}
+                "disc": disc[:400], "pages": cfg["pages"], "look": cfg["look"], "paused": self.paused,
+                "build": f"{BUILD} {DATE}".strip()}
 
     async def _push_layout(self) -> None:
         for ws, meta in list(self._sockets.items()):

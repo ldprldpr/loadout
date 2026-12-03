@@ -37,3 +37,12 @@ def test_wireguard_and_windows_names(monkeypatch):
 def test_tailscale_ignored(monkeypatch):
     _fake(monkeypatch, {"en0": [(V4, "192.168.1.247")], "tailscale0": [(V4, "100.101.102.103")]})
     assert Platform().vpn_auto() == (False, None)
+
+
+def test_proxy_fake_ip_tunnel_is_not_a_vpn(monkeypatch):
+    """The user's Mac: utun40 198.19.254.2 (proxy/filter app) must not count; utun10 (Viscosity) must."""
+    _fake(monkeypatch, {"en0": [(V4, "192.168.1.247")], "utun40": [(V4, "198.19.254.2")]})
+    assert Platform().vpn_auto() == (False, None)
+    _fake(monkeypatch, {"en0": [(V4, "192.168.1.247")], "utun40": [(V4, "198.19.254.2")],
+                        "utun10": [(V4, "192.168.10.49")]})
+    assert Platform().vpn_auto() == (True, "utun10")

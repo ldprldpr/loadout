@@ -251,7 +251,7 @@ async function startPoll(){const run=++pollRun;let r;
 function netDown(){pollRun++;overlay(true,'Can’t reach your PC','Check that Loadout is running and shows “Running”, and that this phone is on the same Wi‑Fi. Retrying…');setTimeout(boot,backoff);backoff=Math.min(backoff*2,15000)}
 function retry(){overlay(true,'Reconnecting…','Your PC may be asleep, paused on an untrusted network, or Loadout is stopped.');setTimeout(boot,backoff);backoff=Math.min(backoff*2,15000)}
 function onMsg(d){switch(d.t){
- case 'hello':ME=d.device;LIB=d.lib&&typeof d.lib==='object'?d.lib:{};DISC=Array.isArray(d.disc)?d.disc:[];PAGES=Array.isArray(d.pages)?d.pages:[];LOOK=d.look;ST.paused=!!d.paused;
+ case 'hello':ME=d.device;$('buildInfo').textContent='Loadout build '+String(d.build||'dev');LIB=d.lib&&typeof d.lib==='object'?d.lib:{};DISC=Array.isArray(d.disc)?d.disc:[];PAGES=Array.isArray(d.pages)?d.pages:[];LOOK=d.look;ST.paused=!!d.paused;
   if(pendingAdd&&LIB[pendingAdd.id]){const sl=PAGES[pendingAdd.p].slots=PAGES[pendingAdd.p].slots||[];while(sl.length<=pendingAdd.s)sl.push(null);sl[pendingAdd.s]={k:pendingAdd.id,c:null};trim(sl);pendingAdd=null;pushLayout();say('App added')}
   applyTheme();applyLayout();break;
  case 'layout':PAGES=Array.isArray(d.pages)?d.pages:PAGES;LOOK=d.look||LOOK;applyTheme();applyLayout();break;
