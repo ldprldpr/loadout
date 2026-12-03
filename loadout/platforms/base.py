@@ -203,7 +203,9 @@ class Platform:
         return None
 
     async def media(self, cmd: str, source: str | None = None) -> None:
-        self.media_key({"toggle": "play_pause", "prev": "previous"}.get(cmd, cmd))
+        import asyncio
+        # off the event loop: a slow OS call must never stall other phones or the broadcasts
+        await asyncio.to_thread(self.media_key, {"toggle": "play_pause", "prev": "previous"}.get(cmd, cmd))
 
     def request_location(self) -> None:  # macOS only
         return None

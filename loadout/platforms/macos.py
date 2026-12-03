@@ -48,6 +48,48 @@ _SPOTIFY_AS = (
 )
 
 
+# NX_KEYTYPE_* codes for the hardware media keys (IOKit/hidsystem/ev_keymap.h)
+NX_KEYS = {"play_pause": 16, "next": 17, "previous": 18, "volume_up": 0, "volume_down": 1, "mute": 7}
+
+
+def _on_main(fn: Any, timeout: float = 3.0) -> Any:
+    """Run fn on the Cocoa main thread. AppKit and the keyboard-layout (TIS/TSM) APIs abort the whole
+    process when called from another thread on recent macOS, which is what crashed media/hotkey keys."""
+    import threading
+
+    from Foundation import NSThread  # type: ignore[import-not-found]
+    if NSThread.isMainThread():
+        return fn()
+    from PyObjCTools import AppHelper  # type: ignore[import-not-found]
+    done, box = threading.Event(), {}
+
+    def wrap() -> None:
+        try:
+            box["r"] = fn()
+        except BaseException as e:  # noqa: BLE001 - re-raised on the calling thread
+            box["e"] = e
+        finally:
+            done.set()
+
+    AppHelper.callAfter(wrap)
+    if not done.wait(timeout):
+        raise TimeoutError("macOS main thread busy")
+    if "e" in box:
+        raise box["e"]
+    return box.get("r")
+
+
+def _post_media_key(code: int) -> None:
+    """Post a system-defined media key press+release, exactly like the keyboard's F7-F12 keys."""
+    import Quartz  # type: ignore[import-not-found]
+    from AppKit import NSEvent  # type: ignore[import-not-found]
+    for down in (True, False):
+        state = 0xA if down else 0xB
+        ev = NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+            14, (0, 0), state << 8, 0, 0, None, 8, (code << 16) | (state << 8), -1)
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev.CGEvent())
+
+
 class MacPlatform(Platform):
     name = "macos"
 
@@ -96,6 +138,15 @@ class MacPlatform(Platform):
 
     def lock(self) -> None:
         self.hotkey("ctrl+cmd+q")  # system lock-screen shortcut; needs Accessibility permission
+
+    # ---- keys: always on the main thread --------------------------------------
+    def hotkey(self, keys: str) -> None:
+        _on_main(lambda: Platform.hotkey(self, keys))
+
+    def media_key(self, cmd: str) -> None:
+        if cmd not in NX_KEYS:
+            raise ValueError("unknown media key")
+        _on_main(lambda: _post_media_key(NX_KEYS[cmd]))
 
     def screenshot(self, directory: str) -> str:
         d = Path(expand(directory))
