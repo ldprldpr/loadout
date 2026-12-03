@@ -28,7 +28,7 @@ THEMES = {"midnight", "graphite", "ocean", "ember", "forest", "light"}
 KEY_STYLES = {"solid", "tinted", "outline"}
 GRIDS = {"4x2", "5x2", "6x2", "4x3", "5x3", "6x3"}
 SIDES = {"left", "right", "off"}
-WIDGETS = ("weather", "wifi", "ip", "temp", "wc", "np")
+WIDGETS = ("weather", "wifi", "ip", "temp", "wc", "pomo", "np")
 MEDIA_CMDS = {"play_pause", "next", "previous", "volume_up", "volume_down", "mute"}
 ICONS = {
     "app", "globe", "term", "code", "bug", "chat", "shield", "music", "mic", "folder", "lock",
@@ -153,6 +153,7 @@ def default_config() -> dict[str, Any]:
         "look": {"theme": "midnight", "ac": "#5DCAA5", "ks": "solid", "kr": 14, "grid": "5x2",
                  "side": "left", "w": {k: True for k in WIDGETS},
                  "tz": ["UTC", "Europe/London", "America/New_York"]},
+        "pomodoro": dict(POMO_DEFAULT),
         "pages": [
             {"n": "Work", "slots": [{"k": k, "c": None} for k in
                                     ["browser", "terminal", "files", "mic", "play", "shot", "lock"]]},
@@ -284,6 +285,25 @@ def validate_action(aid: str, a: Any, all_ids: set[str]) -> dict[str, Any]:
             else:
                 raise ConfigError(f"action {aid} step {i + 1}: use do, close, set or wait")
         out["steps"] = clean
+    return out
+
+
+POMO_DEFAULT = {"focus": 25, "short": 5, "long": 15, "rounds": 4, "auto": False}
+POMO_RANGES = {"focus": (5, 90), "short": (1, 30), "long": (5, 60), "rounds": (2, 8)}
+
+
+def validate_pomodoro(v: Any) -> dict[str, Any]:
+    if v is None:
+        return dict(POMO_DEFAULT)
+    if not isinstance(v, dict):
+        raise ConfigError("pomodoro: must be an object")
+    out: dict[str, Any] = {}
+    for k, (lo, hi) in POMO_RANGES.items():
+        x = v.get(k, POMO_DEFAULT[k])
+        if isinstance(x, bool) or not isinstance(x, int) or not lo <= x <= hi:
+            raise ConfigError(f"pomodoro.{k}: whole number {lo}-{hi}")
+        out[k] = x
+    out["auto"] = bool(v.get("auto", False))
     return out
 
 
@@ -426,6 +446,7 @@ def validate_config(raw: Any) -> dict[str, Any]:
                     raise ConfigError(f"action {aid}: 'close' must target an app")
 
     cfg["look"] = validate_look(raw.get("look", base["look"]))
+    cfg["pomodoro"] = validate_pomodoro(raw.get("pomodoro"))
     cfg["pages"] = validate_pages(raw.get("pages", base["pages"]), ids)
     return cfg
 
@@ -488,6 +509,12 @@ class ConfigStore:
             self.data["pages"], self.data["look"] = new_pages, new_look
             self._save()
             return {"pages": copy.deepcopy(new_pages), "look": copy.deepcopy(new_look)}
+
+    def update_pomodoro(self, v: Any) -> dict[str, Any]:
+        with self._lock:
+            self.data["pomodoro"] = validate_pomodoro(v)
+            self._save()
+            return dict(self.data["pomodoro"])
 
     def add_discovered_app(self, aid: str, name: str, path: str, process: str | None) -> None:
         with self._lock:

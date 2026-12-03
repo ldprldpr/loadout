@@ -59,7 +59,9 @@ trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
 plus:'<path d="M12 5v14M5 12h14"/>',
 phone:'<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
 info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
-back:'<path d="M9 6h11v12H9l-5-6z"/><path d="M12 10l4 4M16 10l-4 4"/>'
+back:'<path d="M9 6h11v12H9l-5-6z"/><path d="M12 10l4 4M16 10l-4 4"/>',
+skipf:'<path d="M5 6l9 6-9 6zM16 6v12"/>',
+reset:'<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/>'
 };
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -100,7 +102,7 @@ function applyLayout(){if(!LOOK)return;const a=$('app'),[c,r]=dims(),w=LOOK.w||{
 a.classList.toggle('side-right',LOOK.side==='right');a.classList.toggle('side-off',LOOK.side==='off');
 a.classList.remove('ks-solid','ks-tinted','ks-outline');a.classList.add('ks-'+(['solid','tinted','outline'].includes(LOOK.ks)?LOOK.ks:'solid'));
 const rs=document.documentElement.style;rs.setProperty('--ki',r===3?'clamp(16px,5.4vh,24px)':'clamp(20px,7.5vh,32px)');rs.setProperty('--kl',r===3||c===6?'clamp(10px,2.8vh,12px)':'clamp(11px,3.2vh,13px)');
-$('wx').style.visibility=w.weather?'visible':'hidden';$('netL1').classList.toggle('off',!w.wifi);$('netL2').classList.toggle('off',!w.ip);
+$('wx').style.display=w.weather?'flex':'none';$('w-pomo').classList.toggle('off',w.pomo===false);$('app').classList.toggle('nopomo',w.pomo===false);$('netL1').classList.toggle('off',!w.wifi);$('netL2').classList.toggle('off',!w.ip);
 const tz=(LOOK.tz||[]).filter(z=>z&&tzOk(z));
 const vis={'w-net':w.wifi||w.ip,'w-temp':w.temp,'w-wc':w.wc&&tz.length,'w-np':w.np};let last=null;
 Object.keys(vis).forEach(id=>{const e=$(id);e.classList.toggle('off',!vis[id]);e.classList.remove('grow');if(vis[id])last=e});if(last)last.classList.add('grow');
@@ -166,9 +168,16 @@ $('acc').innerHTML=ACC.map(c=>'<button data-c="'+c+'" class="'+(c===LOOK.ac?'sel
 seg($('kst'),[['solid','Solid'],['tinted','Tinted'],['outline','Outline']],LOOK.ks,v=>{LOOK.ks=v;upd()});
 seg($('grd'),GRIDS.map(g=>[g,g.replace('x','×')]),LOOK.grid,v=>{LOOK.grid=v;upd()});
 seg($('sdp'),[['left','Left'],['right','Right'],['off','Hidden']],LOOK.side,v=>{LOOK.side=v;upd()});
-$('wdg').innerHTML=[['weather','Weather'],['wifi','Wi‑Fi'],['ip','Public IP / VPN'],['temp','Temps'],['wc','World clock'],['np','Now playing']].map(([k,l])=>'<button class="tgl'+(LOOK.w[k]?' on':'')+'" data-w="'+k+'">'+l+'<b></b></button>').join('');
+$('wdg').innerHTML=[['weather','Weather'],['wifi','Wi‑Fi'],['ip','Public IP / VPN'],['temp','Temps'],['wc','World clock'],['pomo','Pomodoro'],['np','Now playing']].map(([k,l])=>'<button class="tgl'+(LOOK.w[k]?' on':'')+'" data-w="'+k+'">'+l+'<b></b></button>').join('');
 $('tzs').innerHTML=[0,1,2].map(i=>'<label>Zone '+(i+1)+'<select data-z="'+i+'" aria-label="World clock zone '+(i+1)+'">'+TZ.map(([v,l])=>'<option value="'+v+'"'+(v===(LOOK.tz[i]||'')?' selected':'')+'>'+l+'</option>').join('')+'</select></label>').join('');
-$('krad').value=LOOK.kr;send({t:'devices'})}
+$('krad').value=LOOK.kr;drawPset();send({t:'devices'})}
+function drawPset(){const c=(PO&&PO.cfg)||{focus:25,short:5,long:15,rounds:4,auto:false};
+ const opt=(k,vals,lbl,unit)=>'<label>'+lbl+'<select data-p="'+k+'">'+vals.map(v=>'<option value="'+v+'"'+(v===+c[k]?' selected':'')+'>'+v+' '+unit+'</option>').join('')+'</select></label>';
+ $('pset').innerHTML=opt('focus',[15,20,25,30,45,50,60,90],'Focus','min')+opt('short',[3,5,10,15],'Short','min')+opt('long',[10,15,20,30],'Long','min')+opt('rounds',[2,3,4,5,6],'Long after','rounds');
+ $('pAuto').classList.toggle('on',!!c.auto)}
+function pCfg(){const c=Object.assign({},(PO&&PO.cfg)||{});$('pset').querySelectorAll('select').forEach(x=>c[x.dataset.p]=+x.value);c.auto=$('pAuto').classList.contains('on');return c}
+$('pset').addEventListener('change',()=>send({t:'pomo',cmd:'set',cfg:pCfg()}));
+$('pAuto').addEventListener('click',()=>{$('pAuto').classList.toggle('on');send({t:'pomo',cmd:'set',cfg:pCfg()})});
 function drawDevs(list){$('devs').innerHTML=(list||[]).map(d=>'<div class="row"><span style="display:flex;color:var(--mu)">'+ic('phone')+'</span><span style="flex:1;min-width:0"><span class="v">'+esc(d.name)+'</span> <span class="mu">· '+(d.me?'this phone':'seen '+esc(String(d.seen).replace('T',' ').slice(0,16)))+'</span></span>'+(d.me?'<button class="sm red" id="unpair">Unpair</button>':'')+'</div>').join('')}
 $('devs').addEventListener('click',e=>{if(e.target.closest('#unpair'))api('POST','/api/logout').then(()=>{pollRun++;CID=null;try{ws&&ws.close()}catch(x){}showPair();say('This phone was unpaired')})});
 $('pgl').addEventListener('input',e=>{const t=e.target;if(t.dataset.pi===undefined)return;PAGES[+t.dataset.pi].n=t.value.trim().slice(0,14)||'Page '+(+t.dataset.pi+1);buildTabs();pushLayout()});
@@ -217,6 +226,39 @@ return '<div class="wcz"><span class="mu">'+esc(tzName(z))+'</span><span class="
 function tick(){const d=new Date(),t=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});$('tm').textContent=t;$('mini').textContent=t;$('dt').textContent=d.toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'});if(d.getSeconds()===0)drawWc();if(np&&np.playing)drawNp()}
 setInterval(tick,1000);tick();
 
+/* ---------------- pomodoro (timer runs on the PC; phone shows it) ---------------- */
+const PH={focus:['Focus','#E24B4A'],short:['Short break','#1D9E75'],long:['Long break','#378ADD']};
+let PO=null,poAt=0,poEv=null;
+const poLeft=()=>!PO?0:PO.run?Math.max(0,(+PO.left||0)-(Date.now()-poAt)/1000):(+PO.left||0);
+function poDraw(){if(!PO||!PH[PO.phase])return;const left=poLeft(),tot=+PO.total||1,c=PH[PO.phase][1];
+ document.documentElement.style.setProperty('--pc',c);
+ const secs=Math.ceil(left),t=Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0');
+ $('pTime').textContent=t;$('pChipT').textContent=t;
+ $('pLbl').textContent=PH[PO.phase][0]+(PO.phase==='focus'?' · '+(+PO.round)+' of '+(+PO.rounds):'')+(!PO.run&&left<tot-0.5?' · paused':'');
+ $('pRing').style.strokeDashoffset=(94.25*(1-Math.min(1,left/tot))).toFixed(2);
+ $('pGo').innerHTML=ic(PO.run?'pause':'play');
+ const active=PO.run||left<tot-0.5;$('pChip').classList.toggle('show',active);$('pChip').classList.toggle('paused',!PO.run)}
+setInterval(()=>{if(PO&&PO.run)poDraw()},250);
+const poCmd=c=>send({t:'pomo',cmd:c});
+$('pGo').addEventListener('click',()=>poCmd(PO&&PO.run?'pause':'start'));
+$('pChip').addEventListener('click',()=>poCmd(PO&&PO.run?'pause':'start'));
+$('pSkip').addEventListener('click',()=>{poCmd('skip');say('Skipped')});
+$('pReset').addEventListener('click',()=>{poCmd('reset');say('Pomodoro reset')});
+$('pSkip').innerHTML=ic('skipf');$('pReset').innerHTML=ic('reset');$('pGo').innerHTML=ic('play');
+function poDone(e){poEv=e;const brk=e.phase!=='focus',mins=+e.mins||0;
+ $('pdSub').textContent=e.was==='focus'?'Focus '+(+e.done_round)+' of '+(+e.rounds)+' done':'Break over';
+ $('pdTitle').textContent=brk?'Time for a '+mins+'-minute '+(e.phase==='long'?'long ':'')+'break':'Ready for focus '+(+e.round)+' of '+(+e.rounds)+'?';
+ $('pdGo').textContent=e.auto?'OK':(brk?'Start break':'Start focus');
+ $('pdMore').textContent=e.was==='focus'?'+5 min focus':'+5 min break';
+ $('pdSkip').textContent=brk?'Skip break':'Not now';
+ document.documentElement.style.setProperty('--pc',(PH[e.phase]||PH.focus)[1]);
+ $('pDone').classList.add('show');
+ try{navigator.vibrate&&navigator.vibrate([200,100,200,100,400])}catch(x){}
+ if(e.auto)setTimeout(()=>$('pDone').classList.remove('show'),5000)}
+$('pdGo').addEventListener('click',()=>{$('pDone').classList.remove('show');if(!(poEv&&poEv.auto))poCmd('start')});
+$('pdMore').addEventListener('click',()=>{$('pDone').classList.remove('show');poCmd('more')});
+$('pdSkip').addEventListener('click',()=>{$('pDone').classList.remove('show');if(poEv&&poEv.phase!=='focus'){if(poEv.auto)poCmd('pause');poCmd('skip')}});
+
 /* ---------------- connection ---------------- */
 function api(method,path,body){return fetch(path,{method,credentials:'same-origin',cache:'no-store',headers:Object.assign({'X-Loadout':'1'},body?{'Content-Type':'application/json'}:{}),body:body?JSON.stringify(body):undefined})}
 function overlay(on,t,s){$('ovl').classList.toggle('show',!!on);if(t)$('ovlT').textContent=t;$('ovlS').textContent=s||''}
@@ -255,7 +297,10 @@ function onMsg(d){switch(d.t){
   if(pendingAdd&&LIB[pendingAdd.id]){const sl=PAGES[pendingAdd.p].slots=PAGES[pendingAdd.p].slots||[];while(sl.length<=pendingAdd.s)sl.push(null);sl[pendingAdd.s]={k:pendingAdd.id,c:null};trim(sl);pendingAdd=null;pushLayout();say('App added')}
   applyTheme();applyLayout();break;
  case 'layout':PAGES=Array.isArray(d.pages)?d.pages:PAGES;LOOK=d.look||LOOK;applyTheme();applyLayout();break;
- case 'state':ST=Object.assign(ST,{sys:d.sys,net:d.net,weather:d.weather,np:d.np,running:Array.isArray(d.running)?d.running:[],tog:d.tog||{},mac:d.mac||{},paused:!!d.paused});drawState();break;
+ case 'state':ST=Object.assign(ST,{sys:d.sys,net:d.net,weather:d.weather,np:d.np,running:Array.isArray(d.running)?d.running:[],tog:d.tog||{},mac:d.mac||{},paused:!!d.paused});
+  if(d.pomo&&typeof d.pomo==='object'){const first=!PO;PO=d.pomo;poAt=Date.now();poDraw();if(first&&$('cust').classList.contains('show'))drawPset()}
+  drawState();break;
+ case 'pomo_done':poDone(d);break;
  case 'toast':say(d.m,d.warn);break;
  case 'err':say(d.m,true);break;
  case 'devices':drawDevs(d.list);break;

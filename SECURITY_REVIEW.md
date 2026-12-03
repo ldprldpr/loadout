@@ -39,7 +39,7 @@ Out of scope: a fully compromised PC account (it already controls `config.json`)
 | SAST (multi-language) | Semgrep with **735 community rules** (python, javascript, generic/secrets) | 76 hits, all triaged (§7). No real findings remained after the manual fixes |
 | SCA | `pip-audit` against the hash-locked universal lock (Python 3.11–3.14, Windows + macOS) | No known vulnerabilities. A Python 3.10 branch would have pulled Pillow 12.3.0 (two 2026 CVEs, fixed in 13.0.0), so the minimum is now Python 3.11 with `Pillow>=13` |
 | Advisory sweep | Manual check of 2025–2026 aiohttp and PyInstaller advisories | Minimum versions raised. Regression tests added for duplicate Host and absolute-form request targets |
-| DAST | 82 pytest attacks and regressions against a live TLS server (§5), plus headless Chromium for XSS and the transport fallback | 82/82 pass |
+| DAST | 101 pytest attacks and regressions against a live TLS server (§5), plus headless Chromium for XSS, the transport fallback and the Pomodoro UI | 101/101 pass |
 | Manual | Line-by-line review of server, security, actions, platform code, client JS and GUI | Findings LO-01 … LO-11 |
 | Build | Real PyInstaller build. The frozen binary refused to bind without a private LAN IP | Spec validated |
 
@@ -188,6 +188,10 @@ Field testing showed iOS Safari pairing successfully (HTTPS) but never opening t
 - **Polling fallback** (`/api/poll/start`, `/api/poll/{cid}`, `/api/msg/{cid}`). It's used when `wss` doesn't open within 5 s. It reuses every WebSocket control: device cookie on every request, `X-Loadout` on every request, `Origin` on state-changing requests, JSON-only bodies (a text/plain CSRF attempt gets 415), per-connection and per-press rate limits, a per-device cap of 3 (the oldest poll session is replaced), and a 144-bit session ID bound to the device (another device's ID gets 410). Revocation ends polling immediately (401), and idle sessions expire after 45 s. **Tests:** `test_poll_*` (6), `test_browser_fallback.py`.
 - **Interface selection** (`choose_lan_ip`): binds only to physical interfaces (tunnels such as `utun`, `wg`, `tun`, `ppp` and `tailscale` are excluded), prefers trusted subnets, and sticks to the current address while it's still valid. This fixes a field issue where the listener moved between `192.168.10.x` and `192.168.1.x` and onto VPN tunnels. **Tests:** `tests/test_netpick.py` (4).
 - The leaf certificate's CN is now the `.local` host name instead of the IP; the SAN is unchanged. Existing trust in the CA is unaffected.
+
+### Addendum (3 Dec 2026): Pomodoro timer
+
+New phone command `{"t":"pomo","cmd":…}`. It's accepted only on authenticated WebSocket or poll sessions, under the same rate limits. Only `start|pause|skip|reset|more|set` are recognized; anything else is ignored. `set` goes through `validate_pomodoro` (integers in fixed ranges, booleans rejected as numbers), and invalid input is refused without saving. The timer uses `time.monotonic()` and sends phones seconds remaining, so neither the PC's nor the phone's clock can skew it. Timer exceptions are contained in the loop. PC notices contain only fixed text and numbers. **Tests:** `tests/test_pomodoro.py` (12), `tests/test_browser_pomo.py` (2).
 
 ## 6. Residual risks (accepted)
 

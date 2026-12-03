@@ -31,6 +31,7 @@ from .platforms import get_platform
 from .platforms.base import Platform
 from .security import (DeviceStore, Pairing, TLS, TokenBucket, allowed_hosts, allowed_origins, choose_lan_ip,
                        subnet_of)
+from .pomodoro import Pomodoro
 from .telemetry import Telemetry
 
 try:
@@ -117,6 +118,8 @@ class Controller:
         self.state = LiveState()
         self.loop = asyncio.new_event_loop()
         self.requests: "queue.Queue[dict[str, Any]]" = queue.Queue()
+        self.notices: "queue.Queue[str]" = queue.Queue()  # PC notifications (Pomodoro), shown by the GUI
+        self.pomo = Pomodoro(lambda: self.store.snapshot()["pomodoro"])
         self._answers: dict[str, asyncio.Future[bool]] = {}
         self.paused = False
         self.running = False
@@ -225,6 +228,7 @@ class Controller:
         await self.telemetry.start()
         self._spawn(self._discover_loop())
         self._spawn(self._broadcast_loop())
+        self._spawn(self._pomo_loop())
         await self._start_site()
         while True:  # network watcher: rebind when IP changes, stop on untrusted networks
             await asyncio.sleep(10)
@@ -310,6 +314,18 @@ class Controller:
                 pass
             await asyncio.sleep(600)
 
+    async def _pomo_loop(self) -> None:
+        while True:
+            await asyncio.sleep(0.5)
+            try:
+                ev = self.pomo.tick()
+            except Exception:  # noqa: BLE001 - a timer bug must never take the server down
+                continue
+            if ev:
+                self.notices.put(Pomodoro.notice(ev))
+                await self._send_all({"t": "pomo_done", **ev})
+                self.mark_changed()
+
     def mark_changed(self) -> None:
         self._dirty = True
 
@@ -329,7 +345,7 @@ class Controller:
     def _state_msg(self) -> dict[str, Any]:
         snap = self.telemetry.snapshot()
         return {"t": "state", **snap, "running": sorted(self.state.running), "tog": dict(self.state.toggles),
-                "mac": dict(self.state.macros), "paused": self.paused}
+                "mac": dict(self.state.macros), "paused": self.paused, "pomo": self.pomo.snapshot()}
 
     def _library(self, cfg: dict[str, Any]) -> dict[str, Any]:
         lib: dict[str, Any] = {}
@@ -672,6 +688,20 @@ class Controller:
                 return
             self.audit.event("app_added", device=dev["name"], app=app["name"])
             await self._push_layout()
+        elif t == "pomo":
+            cmd = d.get("cmd")
+            if cmd == "set":
+                try:
+                    self.store.update_pomodoro(d.get("cfg"))
+                except ConfigError as e:
+                    await self._send(ws, {"t": "toast", "m": f"Not saved: {e}"[:120], "warn": True})
+                    return
+                self.pomo.settings_changed()
+            elif cmd in ("start", "pause", "skip", "reset", "more"):
+                getattr(self.pomo, cmd)()
+            else:
+                return
+            self.mark_changed()
         elif t == "devices":
             await self._send(ws, {"t": "devices", "list": [
                 {"name": x["name"], "seen": x["seen"], "me": x["id"] == dev["id"]} for x in self.devices.public_list()]})

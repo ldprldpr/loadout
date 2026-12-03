@@ -221,6 +221,17 @@ class Window(QMainWindow):
                 it.setData(Qt.UserRole, d["id"])
                 self.devs.addItem(it)
         self._drain_requests()
+        self._drain_notices()
+
+    def _drain_notices(self) -> None:
+        while True:
+            try:
+                msg = self.ctl.notices.get_nowait()
+            except queue.Empty:
+                return
+            if self.tray:
+                self.tray.showMessage("Pomodoro", msg, QSystemTrayIcon.Information, 8000)
+            QApplication.beep()
 
     def _drain_requests(self) -> None:
         while True:

@@ -4,8 +4,8 @@
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden;font:14px/1.3 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none;transition:background .3s}
 button,input,select{font-family:inherit}
 svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
-.app{height:100dvh;display:grid;grid-template-columns:34% 1fr;grid-template-rows:clamp(30px,9vh,44px) 1fr;grid-template-areas:"sh mh" "sc mc";column-gap:clamp(8px,1.4vw,14px);row-gap:var(--gap);padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
-.app.side-right{grid-template-columns:1fr 34%;grid-template-areas:"mh sh" "mc sc"}
+.app{height:100dvh;display:grid;grid-template-columns:34% 1fr;grid-template-rows:clamp(30px,9vh,44px) 1fr;grid-template-areas:"sc mh" "sc mc";column-gap:clamp(8px,1.4vw,14px);row-gap:var(--gap);padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+.app.side-right{grid-template-columns:1fr 34%;grid-template-areas:"mh sc" "mc sc"}
 .app.side-off{grid-template-columns:1fr;grid-template-areas:"mh" "mc"}
 .app.side-off .sh,.app.side-off .col{display:none}
 .sh{grid-area:sh}.mh{grid-area:mh}.col{grid-area:sc}.pages{grid-area:mc}
@@ -154,4 +154,62 @@ select:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
 @keyframes sp{to{transform:rotate(360deg)}}
 .demo a{color:var(--ac)}
 .fp{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;color:var(--mu);word-break:break-all;margin-top:8px;max-width:46ch}
-@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+@media (prefers-reduced-motion:reduce){.spin,.pdone.show{animation:none}}
+/* ---- hero card (big clock + Pomodoro), compact player, end-of-session prompt ---- */
+.col{overflow:hidden}
+#w-np{container-type:size}
+@container (max-height:118px){
+  .np{grid-template-rows:auto auto;row-gap:4px}
+  .np #cu,.np .prog-row,.np .ctl .dim{display:none!important}
+  .np .ctl{grid-template-columns:repeat(3,auto);justify-content:center;gap:clamp(14px,5vw,26px)}
+}
+@container (max-height:70px){
+  .np{grid-template-columns:20px 1fr auto;grid-template-rows:1fr}
+  .np .ctl{grid-column:3;grid-row:1;gap:6px}
+}
+.dense .cd{padding-top:clamp(3px,1.2vh,7px);padding-bottom:clamp(3px,1.2vh,7px)}
+.dense{gap:clamp(4px,1.4vh,8px)!important}
+.dense .np{row-gap:clamp(2px,0.8vh,5px)}
+.dense .ctl button{width:clamp(24px,8vh,38px);height:clamp(24px,8vh,38px);font-size:clamp(14px,4.4vh,19px)}
+.dense .ctl button.dim{font-size:clamp(12px,3.8vh,16px)}
+.dense .wcz{gap:0}
+.dense .wcz .mu{font-size:10px}
+.dense .art{width:18px;height:18px}
+.dense .ln+.ln{margin-top:2px}
+.dense .pbtns button{width:clamp(24px,8vh,32px);height:clamp(24px,8vh,32px)}
+.dense .ring{width:24px;height:24px}
+.hero{display:flex;flex-direction:column;gap:clamp(4px,1.6vh,8px);padding:clamp(6px,2vh,10px) 12px}
+.hrow{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.htime{font-size:clamp(34px,13.5vh,58px);font-weight:600;line-height:.95;letter-spacing:-1.5px;font-variant-numeric:tabular-nums}
+.hside{display:flex;flex-direction:column;align-items:flex-end;gap:3px;min-width:0}
+.prow{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:clamp(4px,1.2vw,10px);border-top:1px solid var(--track);padding-top:clamp(4px,1.6vh,8px)}
+.prow.off{display:none}
+.prow .ptime{font-size:clamp(26px,10vh,42px);font-weight:600;line-height:1;letter-spacing:-.5px;white-space:nowrap}
+.prow #pLbl{margin-top:2px}
+.pgo{position:relative;width:clamp(40px,13vh,54px);height:clamp(40px,13vh,54px);flex:none}
+.pgo .ring{position:absolute;inset:0;width:100%;height:100%}
+.pgo .go{position:absolute;inset:20%;width:auto;height:auto;border-radius:50%;border:0;background:color-mix(in srgb,var(--pc,#E24B4A) 22%,var(--card));color:var(--pc,#E24B4A);display:flex;align-items:center;justify-content:center;font-size:clamp(15px,5vh,20px);cursor:pointer}
+.pgo .go:active{transform:scale(.92)}
+.prow .pbtns button{width:clamp(28px,9vh,38px);height:clamp(28px,9vh,38px);font-size:clamp(15px,5vh,19px)}
+.ring{width:28px;height:28px;transform:rotate(-90deg);justify-self:center}
+.ring circle{fill:none;stroke-width:3.2}
+.ring .rt{stroke:var(--track)}
+.ring .rp{stroke:var(--pc,#E24B4A);stroke-linecap:round;stroke-dasharray:94.25;transition:stroke-dashoffset .5s linear}
+.ptime{font-size:clamp(14px,4.6vh,17px);font-variant-numeric:tabular-nums;line-height:1.1}
+.pbtns{display:flex;gap:2px}
+.pbtns button{width:clamp(28px,9vh,34px);height:clamp(28px,9vh,34px);border-radius:50%;border:0;background:none;color:var(--ink);display:flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer}
+.pbtns button.go{background:var(--pc,#E24B4A);color:#fff}
+.pbtns button:active{transform:scale(.9)}
+.pchip{display:none;align-items:center;gap:5px;background:var(--card);border:0;color:var(--ink);border-radius:999px;height:clamp(24px,7.5vh,30px);padding:0 10px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer;flex:none}
+.pchip.show{display:flex}
+.app:not(.side-off):not(.nopomo) .pchip{display:none}
+.pchip i{width:8px;height:8px;border-radius:50%;background:var(--pc,#E24B4A)}
+.pchip.paused i{opacity:.4}
+.pdone{position:fixed;inset:0;z-index:5;display:none;align-items:center;justify-content:center;background:color-mix(in srgb,var(--pc,#E24B4A) 22%,var(--bg))}
+.pdone.show{display:flex;animation:pin .3s ease-out}
+@keyframes pin{from{opacity:0}to{opacity:1}}
+.pdone .box{text-align:center;display:flex;flex-direction:column;gap:12px;align-items:center;padding:20px}
+.pdone h2{margin:0;font-size:clamp(22px,8vh,34px);font-weight:600}
+.pdone .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.pdone .acts button{height:44px;padding:0 18px;border-radius:12px;border:0;font-size:14px;font-weight:600;cursor:pointer;background:var(--card);color:var(--ink)}
+.pdone .acts button.main{background:var(--pc,#E24B4A);color:#fff}

@@ -99,6 +99,8 @@ If the tunnel interface is up but the public IP is outside `expected_egress_cidr
 - **Windows:** install [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) → Options → Remote Web Server → bind to **127.0.0.1**, port 8085 → Run. Don't bind it to 0.0.0.0: that exposes your sensors to the whole LAN without authentication.
 - **macOS:** `brew install macmon` (no sudo needed).
 
+**Pomodoro:** `"pomodoro": {"focus": 25, "short": 5, "long": 15, "rounds": 4, "auto": false}`, also editable from the phone (Customize → Pomodoro). The timer runs on the PC, so it keeps time while your phone is locked and all phones show the same timer.
+
 **Other settings:** `server.port` (default 8443), `server.require_pc_approval` (keep `true`), `server.device_idle_expiry_days` (90), `server.trusted_networks`, `integrations.public_ip` (ipinfo.io by default, can be turned off), `integrations.weather` (Open-Meteo, set `lat`/`lon`).
 
 ## 4. Day to day
